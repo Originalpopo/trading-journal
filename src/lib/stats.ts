@@ -340,7 +340,8 @@ export function summarizeTrades(trades: StatTrade[]): TradeSummary {
     maxConsWinCount, maxConsLossCount,
     maxConsWinAmt, maxConsLossAmt,
     countAtMaxWinAmt, countAtMaxLossAmt,
-    avgConsWin: winStreaks > 0 ? Math.round(sumOfWinStreaks / winStreaks) : 0,
-    avgConsLoss: lossStreaks > 0 ? Math.round(sumOfLossStreaks / lossStreaks) : 0,
+    // To one decimal: a whole number hid the difference between runs of 1.0 and 1.4 trades.
+    avgConsWin: winStreaks > 0 ? Math.round((sumOfWinStreaks / winStreaks) * 10) / 10 : 0,
+    avgConsLoss: lossStreaks > 0 ? Math.round((sumOfLossStreaks / lossStreaks) * 10) / 10 : 0,
   };
 }

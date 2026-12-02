@@ -35,6 +35,7 @@ import { pageContentLeft } from "@/components/pageEdge";
 import { hoverDelayPlugin } from "@/lib/chartTooltip";
 import { themeColor } from '@/lib/themeColors';
 import { cardClass, CardTitle } from "@/components/Card";
+import { StreakBar } from "@/components/PieceBar";
 const LAST_DOT_RADIUS = 6;
 // A dot on the Equity line's last point (its number is on the chart's title line): orange, or red while the equity
 // is below the Low line.
@@ -756,13 +757,9 @@ export default function Dashboard() {
               <span className="text-caption font-bold text-ink-faint">Max SL RR</span>
               <span className="text-small font-black text-loss">{data.maxSLRR < 0 ? formatNumber(data.maxSLRR) : '0.00'} R</span>
             </div>
-            <div className="flex justify-between items-center pt-2 border-t border-line">
-              <span className="text-caption font-bold text-ink-faint">Consecutive Loss (Max)</span>
-              <span className="text-small font-black text-loss">{data.maxStreakL}</span>
-            </div>
-            <div className="flex justify-between items-center">
-              <span className="text-caption font-bold text-ink-faint">Consecutive Win (Max)</span>
-              <span className="text-small font-black text-accent">{data.maxStreakW}</span>
+            {/* The longest runs of losses and wins, the same bar as Performance's Streaks. */}
+            <div className="pt-2 border-t border-line">
+              <StreakBar maxLoss={data.maxStreakL || 0} maxWin={data.maxStreakW || 0} />
             </div>
           </div>
         </div>

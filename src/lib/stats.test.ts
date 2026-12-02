@@ -117,7 +117,7 @@ test('summarizeTrades: BE does not break a streak', () => {
   assert.equal(s.countAtMaxWinAmt, 2);
   assert.equal(s.maxConsLossCount, 3);
   assert.equal(s.maxConsLossAmt, 15);
-  assert.equal(s.avgConsWin, 2); // streaks of 2 and 1 -> round(1.5)
+  assert.equal(s.avgConsWin, 1.5); // streaks of 2 and 1, to one decimal
   assert.equal(s.avgConsLoss, 3);
 });
 

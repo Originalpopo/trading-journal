@@ -8,6 +8,7 @@ import { healthTierFromProfitFactor } from "@/lib/stats";
 import HealthWeather from "@/components/HealthWeather";
 import { computePerformance, isShortPeriod, type SideMatrix } from "@/lib/performance";
 import { useTradingDay } from "@/components/useTradingDay";
+import { tradingDayOf } from "@/lib/dayNotes";
 import { riskKeptAt } from "@/lib/risk";
 import {
   Chart as ChartJS,
@@ -31,6 +32,7 @@ import SystemReview from "@/components/SystemReview";
 import { hoverDelayPlugin } from "@/lib/chartTooltip";
 import { themeColor } from '@/lib/themeColors';
 import { cardClass, CardTitle } from "@/components/Card";
+import PieceBar, { StreakBar } from "@/components/PieceBar";
 ChartJS.register(
   CategoryScale,
   LinearScale,
@@ -119,7 +121,7 @@ function SideMatrixTable({ title, firstColumn, shortFirstColumn, rows, formatCur
               const total = b.pnl + s.pnl;
               return (
                 <tr key={sym} className="hover:bg-surface transition duration-150">
-                  <td className="py-3 px-1.5 md:px-4 font-black text-ink text-caption text-center">{sym}</td>
+                  <td className="py-3 px-1.5 md:px-4 font-black text-ink text-caption text-center">{sym === 'none' ? 'None' : sym}</td>
                   <td className="hidden lg:table-cell py-3 px-1.5 md:px-4 text-center font-semibold text-ink-muted border-l border-line">{b.trades}</td>
                   <td className="hidden lg:table-cell py-3 px-1.5 md:px-4 text-center font-bold text-ink-muted">{bWR}</td>
                   <td className="hidden lg:table-cell py-3 px-1.5 md:px-4 text-center font-bold text-ink-muted">{bRR}</td>
@@ -166,26 +168,6 @@ function SplitBar({ value, maxPos, maxNeg }: { value: number; maxPos: number; ma
   );
 }
 
-// One bar split into separate pieces by share, with a small gap between them, as the Timeframe bars split at 0.
-// A piece with nothing in it is left out (the others fill the bar); a tiny one stays a round dot.
-function PieceBar({ pieces, heightClass, className = '' }: {
-  pieces: { key: string; share: number; color: string; label?: React.ReactNode }[];
-  heightClass: string;
-  className?: string;
-}) {
-  const shown = pieces.filter(x => x.share > 0);
-  return (
-    <div className={`w-full ${heightClass} flex gap-1 ${className}`}>
-      {shown.length === 0 && <div className="h-full w-full rounded-full bg-surface-2" />}
-      {shown.map(x => (
-        <div key={x.key} className={`h-full rounded-full flex items-center justify-center ${x.color} transition-all duration-500`}
-          style={{ flexGrow: x.share, flexBasis: 0, minWidth: 'var(--piece-min)' }}>
-          {x.label}
-        </div>
-      ))}
-    </div>
-  );
-}
 
 export default function PerformancePage() {
   const { trades, funding, isLoading, isPrivacyMode } = useJournalStore();
@@ -251,14 +233,18 @@ export default function PerformancePage() {
   }, [bleed]);
 
   const availableYears = useMemo(() => {
-    const years = Array.from(new Set(trades.map(t => new Date(t.time.replace(' ', 'T')).getFullYear()))).sort((a, b) => b - a);
+    // The year of each trade's trading day, as the year filter counts it (1am on 1 January is still December).
+    const years = Array.from(new Set(trades.map(t => {
+      const d = new Date(t.time.replace(' ', 'T'));
+      return isNaN(d.getTime()) ? NaN : parseInt(tradingDayOf(d, startHour));
+    }).filter(y => !isNaN(y)))).sort((a, b) => b - a);
     const currentYear = new Date().getFullYear();
     if (!years.includes(currentYear)) {
       years.push(currentYear);
       years.sort((a, b) => b - a);
     }
     return years;
-  }, [trades]);
+  }, [trades, startHour]);
 
   const availableTfs = useMemo(() => {
     const tfsSet = new Set<string>();
@@ -577,6 +563,10 @@ export default function PerformancePage() {
           <div className={cardClass("flex flex-col justify-center items-center text-center", "compact")}>
             <span className="text-label font-bold text-ink-faint uppercase tracking-widest mb-1">Win Rate</span>
             <span className="text-title font-black text-ink">{formatNumber(data.mainWinRate)}%</span>
+            {/* Wins of the wins and losses; Outcomes below counts break-evens too, so its TP % is lower. */}
+            {data.beTradesCount > 0 && (
+              <span className="text-caption font-normal text-ink-faint mt-0.5" title="Wins ÷ (wins + losses). Outcomes below counts break-evens too.">excl. {data.beTradesCount} BE</span>
+            )}
           </div>
           <div className="@container bg-accent p-5 rounded-card border border-accent shadow-raised shadow-accent/20 flex flex-col justify-center items-center text-center">
             <span className="text-label font-bold text-white uppercase tracking-widest mb-1">Account Growth</span>
@@ -681,8 +671,10 @@ export default function PerformancePage() {
           </div>
 
           {(() => {
-            const validTfs = ['1h', '15m', '5m', '1m', '15s', '5s']
-              .filter(tf => data.tfStats[tf] && data.tfStats[tf].trades > 0)
+            // Every row with trades: one TF, several together ("5m+1m") or none, each trade once (tfKeyOf), so
+            // the rows add up to the Net Profit.
+            const validTfs = Object.keys(data.tfStats)
+              .filter(tf => data.tfStats[tf].trades > 0)
               .sort((a, b) => data.tfStats[b].pnl - data.tfStats[a].pnl);
               
             return (
@@ -711,8 +703,8 @@ export default function PerformancePage() {
                   const stat = data.tfStats[tf];
                   return (
                     <div key={tf} className="contents">
-                      <div className="w-7 shrink-0 flex items-baseline text-label">
-                        <span className="font-bold text-ink">{tf}</span>
+                      <div className="min-w-7 shrink-0 flex items-baseline text-label">
+                        <span className="font-bold text-ink">{tf === 'none' ? 'None' : tf}</span>
                       </div>
                       <SplitBar value={stat.pnl} maxPos={maxPosPnl} maxNeg={maxNegPnl} />
                       <div className={`w-auto shrink-0 text-left text-label font-bold ${stat.pnl >= 0 ? 'text-accent' : 'text-loss'}`}>
@@ -762,11 +754,9 @@ export default function PerformancePage() {
             <div className="text-label font-bold text-ink-muted uppercase tracking-widest border-b border-line pb-1.5 mb-2">Streaks</div>
             
             {(() => {
-              const maxWin = data.countAtMaxWinAmt || 0;
-              const maxLoss = data.countAtMaxLossAmt || 0;
-              const maxTotal = maxWin + maxLoss || 1;
-              const winPct = (maxWin / maxTotal) * 100;
-              const lossPct = (maxLoss / maxTotal) * 100;
+              // The longest runs of wins and of losses, in trades (BE doesn't break a run), as on the Dashboard.
+              const maxWin = data.maxConsWinCount || 0;
+              const maxLoss = data.maxConsLossCount || 0;
 
               const avgWin = data.avgConsWin || 0;
               const avgLoss = data.avgConsLoss || 0;
@@ -776,22 +766,14 @@ export default function PerformancePage() {
 
               return (
                 <>
-                  <div className="flex flex-col gap-1">
-                    <div className="flex justify-between text-label font-bold text-ink-muted">
-                      <span>Loss Streaks</span>
-                      <span>Win Streaks</span>
-                    </div>
-                    <PieceBar heightClass="h-6 [--piece-min:1.5rem]" className="my-0.5 text-caption font-bold text-white" pieces={[
-                      { key: 'loss', share: lossPct, color: 'bg-loss', label: maxLoss },
-                      { key: 'win', share: winPct, color: 'bg-accent', label: maxWin },
-                    ]} />
-                  </div>
+                  <StreakBar maxLoss={maxLoss} maxWin={maxWin} />
 
                   <div className="flex flex-col gap-1">
                     {/* Avg Loss a step darker than before, so it stands apart from the Results grey behind it. */}
-                    <PieceBar heightClass="h-6 [--piece-min:1.5rem]" className="my-0.5 text-caption font-bold" pieces={[
-                      { key: 'loss', share: avgLossPct, color: 'bg-ink-disabled text-ink', label: avgLoss },
-                      { key: 'win', share: avgWinPct, color: 'bg-ink text-white', label: avgWin },
+                    {/* Averages to one decimal (1.4, not 1); a little wider at the least so "1.4" fits its pill. */}
+                    <PieceBar heightClass="h-6 [--piece-min:2rem]" className="my-0.5 text-caption font-bold" pieces={[
+                      { key: 'loss', share: avgLossPct, color: 'bg-ink-disabled text-ink', label: avgLoss.toFixed(1) },
+                      { key: 'win', share: avgWinPct, color: 'bg-ink text-white', label: avgWin.toFixed(1) },
                     ]} />
                     <div className="flex justify-between text-label font-bold text-ink-muted">
                       <span>AVG Loss</span>

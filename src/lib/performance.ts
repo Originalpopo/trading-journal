@@ -1,6 +1,6 @@
 // Everything the Performance page shows, computed from the trades and funding of the chosen
 // filters. Kept free of app imports so it can be unit-tested with `node --test`.
-import { classifyTrade, summarizeTrades, computePnlDrawdown, calcTimeWeightedReturn, isOnPlan, type StatTrade } from './stats.ts';
+import { classifyTrade, summarizeTrades, computePnlDrawdown, calcTimeWeightedReturn, isOnPlan, type StatTrade, type TimelineEvent } from './stats.ts';
 import { addMoney, subMoney } from './money.ts';
 import { formatDurationDetailed, calculateDurationInSeconds } from './utils.ts';
 import { themeColor } from './themeColors.ts';
@@ -39,16 +39,29 @@ export interface PerformanceFilters {
 export interface SideStats { trades: number; win: number; loss: number; pnl: number; rr: number; rrCount: number }
 export type SideMatrix = Record<'BUY' | 'SELL', SideStats>;
 
+// 'outside': a trade the TF or Plan filter leaves out. It still moves the real balance (so the balance every
+// figure starts from is the account's own), but like money moved in or out it is neither a result nor a loss.
 type PerfEvent =
   | { type: 'trade'; timeObj: Date; data: PerfTrade }
-  | { type: 'funding'; timeObj: Date; data: PerfFunding };
+  | { type: 'funding'; timeObj: Date; data: PerfFunding }
+  | { type: 'outside'; timeObj: Date; profit: number };
 
 const emptySideMatrix = (): SideMatrix => ({
   BUY: { trades: 0, win: 0, loss: 0, pnl: 0, rr: 0, rrCount: 0 },
   SELL: { trades: 0, win: 0, loss: 0, pnl: 0, rr: 0, rrCount: 0 },
 });
 
-const byTotalPnl = (a: [string, SideMatrix], b: [string, SideMatrix]) => (b[1].BUY.pnl + b[1].SELL.pnl) - (a[1].BUY.pnl + a[1].SELL.pnl);
+// The row a trade's timeframes go under in the Timeframe card and table: one TF as it is ("1m"), several joined
+// largest first ("5m+1m"), none as 'none'. Each trade counts once, so the rows add up to the Net Profit.
+const TF_ORDER = ['1h', '15m', '5m', '1m', '15s', '5s'];
+export function tfKeyOf(tf: string | undefined): string {
+  const tfs = Array.from(new Set((tf ?? '').split(',').map(s => s.trim()).filter(s => s && s !== 'none')));
+  if (tfs.length === 0) return 'none';
+  const rank = (x: string) => (TF_ORDER.includes(x) ? TF_ORDER.indexOf(x) : TF_ORDER.length);
+  return tfs.sort((a, b) => rank(a) - rank(b)).join('+');
+}
+
+const byTotalPnl =(a: [string, SideMatrix], b: [string, SideMatrix]) => (b[1].BUY.pnl + b[1].SELL.pnl) - (a[1].BUY.pnl + a[1].SELL.pnl);
 
 // The stretches up to now the page can show, besides a year or everything: months back from today.
 export const RECENT_PERIODS = { LAST_1M: 1, LAST_3M: 3 } as const;
@@ -67,7 +80,7 @@ const daysBefore = (day: string, n: number) => {
   return dayKey(new Date(d.getFullYear(), d.getMonth(), d.getDate() - n));
 };
 
-// Where a period starts and ends (ms; null = open). A year runs from 1 January to the next.
+// Where a period starts and ends (ms; null = open). A year runs from 1 January's trading day to the next.
 export function periodBounds(period: string, now: number, dayStart: DayStart = DEFAULT_DAY_START_HOUR): { start: number | null; end: number | null } {
   if (period === 'ALL') return { start: null, end: null };
   if (isRecentPeriod(period)) {
@@ -83,17 +96,26 @@ export function periodBounds(period: string, now: number, dayStart: DayStart = D
     const thisWeek = weekKeyOfDay(today);
     return { start: startOf(daysBefore(thisWeek, 7)), end: startOf(thisWeek) };
   }
+  // A year of trading days: from its 1 January's day start to the next one's, so a trade closed at 1am on
+  // 1 January (days starting at 5am) stays in the year before, with the 31 December it belongs to.
   const year = parseInt(period);
-  return { start: new Date(year, 0, 1).getTime(), end: new Date(year + 1, 0, 1).getTime() };
+  return { start: tradingDayStartMs(`${year}-01-01`, dayStart), end: tradingDayStartMs(`${year + 1}-01-01`, dayStart) };
 }
 
 export function computePerformance(trades: PerfTrade[], funding: PerfFunding[], filters: PerformanceFilters) {
   const { selectedPeriod, selectedTfs, selectedPlan, selectedMetric } = filters;
-  const { start: periodStart, end: periodEnd } = periodBounds(selectedPeriod, filters.now ?? Date.now(), filters.dayStart);
+  const dayStart = filters.dayStart ?? DEFAULT_DAY_START_HOUR;
+  const { start: periodStart, end: periodEnd } = periodBounds(selectedPeriod, filters.now ?? Date.now(), dayStart);
   const hours = Array.from({ length: 24 }, (_, i) => i);
   const hourStats: Record<number, number> = {}; const hourStatsPnL: Record<number, number> = {};
   const hourWins: Record<number, number> = {}; const hourLosses: Record<number, number> = {}; const hourBEs: Record<number, number> = {};
   hours.forEach(h => { hourStats[h] = 0; hourStatsPnL[h] = 0; hourWins[h] = 0; hourLosses[h] = 0; hourBEs[h] = 0; });
+  // Gain (%) of the Hour and Day of Week charts: each trade's return on the balance just before it, compounded
+  // within the bar. Time-weighted like Account Growth, so all the bars of a chart multiply out to it exactly.
+  // (Not P&L over the first deposit: a small first deposit, $3.57 before $88 more, ran a bar to 785.99%.)
+  const hourGrowth: Record<number, number> = {};
+  hours.forEach(h => { hourGrowth[h] = 1; });
+  const dowGrowth: Record<number, number> = { 0: 1, 1: 1, 2: 1, 3: 1, 4: 1, 5: 1, 6: 1 };
 
   const dowNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const dowStats: Record<number, number> = { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 };
@@ -108,9 +130,11 @@ export function computePerformance(trades: PerfTrade[], funding: PerfFunding[], 
   const moyWins: Record<number, number> = { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0, 9: 0, 10: 0, 11: 0 };
   const moyLosses: Record<number, number> = { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0, 9: 0, 10: 0, 11: 0 };
   const moyBEs: Record<number, number> = { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0, 9: 0, 10: 0, 11: 0 };
-  const moyStartBalance: Record<number, number | null> = {};
+  // Gain (%) of the Month chart: compounded per trade as the Hour and Day charts, so a deposit in the middle of a
+  // month doesn't count as a gain, and on All the same month of different years compounds into one bar.
+  const moyGrowth: Record<number, number> = {};
   const moyPnL: Record<number, number> = {};
-  for (let i = 0; i < 12; i++) { moyStartBalance[i] = null; moyPnL[i] = 0; }
+  for (let i = 0; i < 12; i++) { moyGrowth[i] = 1; moyPnL[i] = 0; }
 
   const matrix: Record<string, SideMatrix> = {};
   const tfMatrix: Record<string, SideMatrix> = {};
@@ -123,16 +147,18 @@ export function computePerformance(trades: PerfTrade[], funding: PerfFunding[], 
   const pastEvents: PerfEvent[] = [];
   const currentEvents: PerfEvent[] = [];
 
-  allTimelineEvents.forEach(evt => {
+  allTimelineEvents.forEach(original => {
+    let evt: PerfEvent = original;
     if (!isNaN(evt.timeObj.getTime()) && evt.timeObj.getTime() > 0) {
       if (evt.type === 'trade') {
+        let kept = true;
         if (selectedTfs.length > 0) {
           const tfVal = evt.data.tf || 'none';
           const tradeTfs = tfVal.split(',').map((s: string) => s.trim());
-          const matched = tradeTfs.some((tf: string) => selectedTfs.includes(tf));
-          if (!matched) return;
+          kept = tradeTfs.some((tf: string) => selectedTfs.includes(tf));
         }
-        if (selectedPlan !== 'ALL' && isOnPlan(evt.data) !== (selectedPlan === 'On Plan')) return;
+        if (kept && selectedPlan !== 'ALL' && isOnPlan(evt.data) !== (selectedPlan === 'On Plan')) kept = false;
+        if (!kept) evt = { type: 'outside', timeObj: evt.timeObj, profit: evt.data.profit || 0 };
       }
 
       // Before the period: only carried into the balance it starts with.
@@ -151,16 +177,17 @@ export function computePerformance(trades: PerfTrade[], funding: PerfFunding[], 
       carriedOverBalance = subMoney(addMoney(carriedOverBalance, evt.data.deposit), evt.data.withdraw);
     } else if (evt.type === 'trade') {
       carriedOverBalance = addMoney(carriedOverBalance, evt.data.profit);
+    } else {
+      carriedOverBalance = addMoney(carriedOverBalance, evt.profit);
     }
   });
 
   let runningBalance = carriedOverBalance;
-  let initialDeposit = runningBalance;
   // The trading result of the period on its own, to find how far it ever fell below its start.
   let periodPnl = 0;
   let lowestPeriodPnl = 0;
 
-  const shouldAggregate = currentEvents.length > 500;
+  const shouldAggregate = currentEvents.filter(evt => evt.type !== 'outside').length > 500;
   const dailyPerfPoints = new Map<string, { balance: number, pnl: number, timestamp: number, isFundingOnly: boolean }>();
 
   const perfBalanceData = [runningBalance];
@@ -190,10 +217,12 @@ export function computePerformance(trades: PerfTrade[], funding: PerfFunding[], 
   };
 
   currentEvents.forEach((evt) => {
+    if (evt.type === 'outside') {
+      // Left out by the filter: the balance moves, with no point or bar of its own (the next one shows it).
+      runningBalance = addMoney(runningBalance, evt.profit);
+      return;
+    }
     if (evt.type === 'funding') {
-      if (initialDeposit === 0 && evt.data.deposit > 0) {
-        initialDeposit = evt.data.deposit;
-      }
       runningBalance = subMoney(addMoney(runningBalance, evt.data.deposit), evt.data.withdraw);
 
       if (shouldAggregate) {
@@ -223,6 +252,9 @@ export function computePerformance(trades: PerfTrade[], funding: PerfFunding[], 
       const hr = entryTimeObj.getHours();
       const rrVal = t.rr || 0;
       const pnl = t.profit || 0;
+
+      // This trade's growth factor on the balance before it (none while the balance is not above 0).
+      const growth = runningBalance > 0 ? 1 + pnl / runningBalance : 1;
 
       const outcome = classifyTrade(t);
       const isBE = outcome === 'be';
@@ -261,26 +293,20 @@ export function computePerformance(trades: PerfTrade[], funding: PerfFunding[], 
       if (isWin) { sumWinR += rrVal; winRCount++; }
       else if (isLoss) { sumLossR += rrVal; lossRCount++; }
 
-      const tfVals = t.tf ? t.tf.split(',').map((s: string) => s.trim()).filter(Boolean) : ['none'];
-      if (tfVals.length === 0) tfVals.push('none');
-
-      tfVals.forEach((tfKey: string) => {
-        const validKey = ['1h', '15m', '5m', '1m', '15s', '5s'].includes(tfKey) ? tfKey : 'none';
-        tfStats[validKey].trades++;
-        tfStats[validKey].pnl = addMoney(tfStats[validKey].pnl, pnl);
-        tfStats[validKey].rr += rrVal;
-        if (isBE) {
-          tfStats[validKey].be++;
-        } else if (isWin) {
-          tfStats[validKey].win++;
-        } else {
-          tfStats[validKey].loss++;
-        }
-      });
+      // Once per trade, under its timeframe or its timeframes together, so the rows add up to the whole.
+      const tfKey = tfKeyOf(t.tf);
+      if (!tfStats[tfKey]) tfStats[tfKey] = { trades: 0, win: 0, loss: 0, be: 0, pnl: 0, rr: 0 };
+      tfStats[tfKey].trades++;
+      tfStats[tfKey].pnl = addMoney(tfStats[tfKey].pnl, pnl);
+      tfStats[tfKey].rr += rrVal;
+      if (isBE) tfStats[tfKey].be++;
+      else if (isWin) tfStats[tfKey].win++;
+      else tfStats[tfKey].loss++;
 
       if (!isNaN(hr)) {
         hourStats[hr] += rrVal;
         hourStatsPnL[hr] = addMoney(hourStatsPnL[hr], pnl);
+        hourGrowth[hr] *= growth;
         if (isBE) {
           hourBEs[hr]++;
         } else {
@@ -289,16 +315,20 @@ export function computePerformance(trades: PerfTrade[], funding: PerfFunding[], 
         }
       }
 
-      if (!isNaN(entryTimeObj.getTime())) {
-        const mMonth = entryTimeObj.getMonth();
-        const dDay = entryTimeObj.getDay();
+      // Weekday and month: of the trading day the trade closed in, as the Calendar groups trades and as the
+      // period filter picks them (a trade closed at 1am belongs to the evening before when days start at 5am).
+      // The Hour chart above keeps the hour the trade was entered.
+      const closedDay = isNaN(evt.timeObj.getTime()) ? null : new Date(`${tradingDayOf(evt.timeObj, dayStart)}T00:00:00`);
+      if (closedDay) {
+        const mMonth = closedDay.getMonth();
+        const dDay = closedDay.getDay();
 
-        // The balance before the month's first trade; this trade's P&L is added further down.
-        if (moyStartBalance[mMonth] === null) moyStartBalance[mMonth] = runningBalance;
+        moyGrowth[mMonth] *= growth;
         moyPnL[mMonth] = addMoney(moyPnL[mMonth], pnl);
 
         dowStats[dDay] += rrVal;
         dowStatsPnL[dDay] = addMoney(dowStatsPnL[dDay], pnl);
+        dowGrowth[dDay] *= growth;
         moyStats[mMonth] += rrVal;
         moyStatsPnL[mMonth] = addMoney(moyStatsPnL[mMonth], pnl);
 
@@ -318,9 +348,6 @@ export function computePerformance(trades: PerfTrade[], funding: PerfFunding[], 
 
       const symbol = String(t.symbol);
       if (!matrix[symbol]) matrix[symbol] = emptySideMatrix();
-      const tfValKeys = t.tf && t.tf !== 'none' ? t.tf.split(',').map((s: string) => s.trim()).filter(Boolean) : ['none'];
-      if (tfValKeys.length === 0) tfValKeys.push('none');
-
       const side = t.side === 'BUY' || t.side === 'SELL' ? t.side : null;
       if (side) {
         const m = matrix[symbol][side];
@@ -332,17 +359,15 @@ export function computePerformance(trades: PerfTrade[], funding: PerfFunding[], 
         }
         if (t.rr) { m.rr += t.rr; m.rrCount++; }
 
-        tfValKeys.forEach((tfKey: string) => {
-          if (!tfMatrix[tfKey]) tfMatrix[tfKey] = emptySideMatrix();
-          const tm = tfMatrix[tfKey][side];
-          tm.trades++;
-          tm.pnl = addMoney(tm.pnl, pnl);
-          if (!isBE) {
-            if (isWin) tm.win++;
-            if (isLoss) tm.loss++;
-          }
-          if (t.rr) { tm.rr += t.rr; tm.rrCount++; }
-        });
+        if (!tfMatrix[tfKey]) tfMatrix[tfKey] = emptySideMatrix();
+        const tm = tfMatrix[tfKey][side];
+        tm.trades++;
+        tm.pnl = addMoney(tm.pnl, pnl);
+        if (!isBE) {
+          if (isWin) tm.win++;
+          if (isLoss) tm.loss++;
+        }
+        if (t.rr) { tm.rr += t.rr; tm.rrCount++; }
       }
 
       runningBalance = addMoney(runningBalance, pnl);
@@ -395,7 +420,6 @@ export function computePerformance(trades: PerfTrade[], funding: PerfFunding[], 
     });
   }
 
-  if (initialDeposit === 0) initialDeposit = carriedOverBalance > 0 ? carriedOverBalance : 1;
 
   const summary = summarizeTrades(currentEvents.flatMap(evt => (evt.type === 'trade' ? [evt.data] : [])));
   // How many trades of the period kept to the risk set, went over it, or can't be told.
@@ -405,27 +429,28 @@ export function computePerformance(trades: PerfTrade[], funding: PerfFunding[], 
     netProfit, profitFactor, expectedPayoff, expectancyR, sharpeRatio, totalTrades,
     avgWin, avgLoss, avgBE, largestProfit, largestLoss, grossProfit, grossLoss,
     maxConsWinAmt, maxConsLossAmt, countAtMaxWinAmt, countAtMaxLossAmt, avgConsWin, avgConsLoss,
+    maxConsWinCount, maxConsLossCount,
   } = summary;
   const profitTradesCount = summary.wins;
   const lossTradesCount = summary.losses;
   const beTradesCount = summary.bes;
 
+  // The period as the account lived it: the balance carried in, then its trades and funding. A trade the
+  // filter leaves out moves the balance as money in or out would, so it is neither a result nor a drawdown.
+  const periodTimeline: TimelineEvent[] = [
+    { type: 'funding', deposit: carriedOverBalance },
+    ...currentEvents.map((evt): TimelineEvent => {
+      if (evt.type === 'trade') return { type: 'trade', profit: evt.data.profit };
+      if (evt.type === 'funding') return { type: 'funding', deposit: evt.data.deposit, withdraw: evt.data.withdraw };
+      return evt.profit >= 0 ? { type: 'funding', deposit: evt.profit } : { type: 'funding', withdraw: -evt.profit };
+    }),
+  ];
   // Drawdown is measured on the trading result, as on the Dashboard: a withdrawal is not a loss and
   // a deposit does not heal one. The balance carried into the period is what the % is taken of.
-  const drawdown = computePnlDrawdown([
-    { type: 'funding', deposit: carriedOverBalance },
-    ...currentEvents.map(evt => (evt.type === 'trade'
-      ? { type: 'trade' as const, profit: evt.data.profit }
-      : { type: 'funding' as const, deposit: evt.data.deposit, withdraw: evt.data.withdraw })),
-  ]).usd;
+  const drawdown = computePnlDrawdown(periodTimeline).usd;
   // Account Growth of the period, time-weighted as on the Dashboard: a deposit or withdrawal never moves
   // it. It starts from the balance carried into the period, so 'ALL' gives the Dashboard's figure.
-  const accountGrowth = calcTimeWeightedReturn([
-    { type: 'funding', deposit: carriedOverBalance },
-    ...currentEvents.map(evt => (evt.type === 'trade'
-      ? { type: 'trade' as const, profit: evt.data.profit }
-      : { type: 'funding' as const, deposit: evt.data.deposit, withdraw: evt.data.withdraw })),
-  ]);
+  const accountGrowth = calcTimeWeightedReturn(periodTimeline);
   const maxDrawdownAmt = drawdown.max;
   const maxDrawdownPct = drawdown.maxPercent;
   // How far the result of the period ever stood below where it started.
@@ -456,7 +481,7 @@ export function computePerformance(trades: PerfTrade[], funding: PerfFunding[], 
   // average says which hour pays per trade; a total also grows with how often that hour is traded.
   const hourCounts = hours.map(h => hourWins[h] + hourLosses[h] + hourBEs[h]);
   const avgR = (sum: number, count: number) => (count > 0 ? sum / count : 0);
-  const hourlyDataArr = hours.map(h => selectedMetric === 'RR' ? hourStats[h] : selectedMetric === 'AVG_R' ? avgR(hourStats[h], hourCounts[h]) : selectedMetric === 'GAIN' ? (hourStatsPnL[h] / initialDeposit) * 100 : hourStatsPnL[h]);
+  const hourlyDataArr = hours.map(h => selectedMetric === 'RR' ? hourStats[h] : selectedMetric === 'AVG_R' ? avgR(hourStats[h], hourCounts[h]) : selectedMetric === 'GAIN' ? (hourGrowth[h] - 1) * 100 : hourStatsPnL[h]);
   const hourlyColors = hourlyDataArr.map(v => v >= 0 ? themeColor('accent') : themeColor('loss'));
   const hourlyWinsArr = hours.map(h => hourWins[h]);
   const hourlyLossesArr = hours.map(h => hourLosses[h]);
@@ -470,7 +495,7 @@ export function computePerformance(trades: PerfTrade[], funding: PerfFunding[], 
   const activeDowNames = activeDowKeys.map(k => dowNames[k]);
   const dowTraded = activeDowKeys.map(isDayTraded);
   const activeDowCounts = activeDowKeys.map(k => dowWins[k] + dowLosses[k] + dowBEs[k]);
-  const activeDowData = activeDowKeys.map((k, i): number | null => !isDayTraded(k) ? null : selectedMetric === 'RR' ? dowStats[k] : selectedMetric === 'AVG_R' ? avgR(dowStats[k], activeDowCounts[i]) : selectedMetric === 'GAIN' ? (dowStatsPnL[k] / initialDeposit) * 100 : dowStatsPnL[k]);
+  const activeDowData = activeDowKeys.map((k, i): number | null => !isDayTraded(k) ? null : selectedMetric === 'RR' ? dowStats[k] : selectedMetric === 'AVG_R' ? avgR(dowStats[k], activeDowCounts[i]) : selectedMetric === 'GAIN' ? (dowGrowth[k] - 1) * 100 : dowStatsPnL[k]);
   const dowColors = activeDowData.map(v => (v ?? 0) >= 0 ? themeColor('accent') : themeColor('loss'));
   const activeDowWins = activeDowKeys.map(k => dowWins[k]);
   const activeDowLosses = activeDowKeys.map(k => dowLosses[k]);
@@ -486,10 +511,7 @@ export function computePerformance(trades: PerfTrade[], funding: PerfFunding[], 
     if (!isMonthTraded(k)) return null;
     if (selectedMetric === 'RR') return moyStats[k];
     if (selectedMetric === 'AVG_R') return avgR(moyStats[k], activeMoyCounts[i]);
-    if (selectedMetric === 'GAIN') {
-      const sb = moyStartBalance[k] || initialDeposit;
-      return (moyPnL[k] / sb) * 100;
-    }
+    if (selectedMetric === 'GAIN') return (moyGrowth[k] - 1) * 100;
     return moyStatsPnL[k];
   });
   const moyRRColors = moyRRData.map(v => (v ?? 0) >= 0 ? themeColor('accent') : themeColor('loss'));
@@ -511,6 +533,7 @@ export function computePerformance(trades: PerfTrade[], funding: PerfFunding[], 
     largestProfit, largestLoss, grossProfit, grossLoss, sharpeRatio,
     maxDrawdownAmt, absoluteDD, maxDrawdownPct, recoveryFactor,
     maxConsWinAmt, maxConsLossAmt, countAtMaxWinAmt, countAtMaxLossAmt,
+    maxConsWinCount, maxConsLossCount,
     avgConsWin, avgConsLoss,
     perfBalanceLabels, perfBalanceData, perfPnlData, perfPnlColors,
     hourlyDataArr, hourlyColors, hourlyWinsArr, hourlyLossesArr, hourlyBEsArr, hourTraded, hourCounts,

@@ -78,9 +78,17 @@ test('the Low line: the lowest point between the latest peak and the peak before
   assert.equal(s.lowIndex, 4);
 });
 
-test('the Low line: none while the equity has only climbed to its peak', () => {
+test('the Low line on All with no peak before the top: the Start ($0), as on a shorter range', () => {
   const s = equitySeries([trade(5, 6), trade(4, 4), trade(3, -2)], 'ALL', NOW);
-  assert.equal(s.low, null);
+  assert.equal(s.low, 0);
+  assert.equal(s.lowIndex, 0);
+});
+
+test('the Low line on All when the equity never rose above $0: the Start itself, so the equity is under it', () => {
+  const s = equitySeries([trade(5, -3), trade(4, 1), trade(3, -2)], 'ALL', NOW);
+  assert.equal(s.peak, 0);
+  assert.equal(s.low, 0);
+  assert.ok(s.current < s.low!);
 });
 
 test('the Low line: new highs one after another are one climb, so the peak before is the one before the dip', () => {

@@ -114,6 +114,67 @@ test('the timeframe filter matches any of the chosen timeframes; no timeframe is
   assert.equal(computePerformance(trades, funding, filters({ selectedTfs: ['5m', 'none'] })).totalTrades, 2);
 });
 
+test('a trade left out by a filter still moves the real balance, but is no result and no drawdown', () => {
+  // $100; 1m +10 (10% of 100); 5m -20 (left out); 1m +8 on the real $90 left (8.89%).
+  const fund = [{ time: '2026-03-02 09:00:00', deposit: 100, withdraw: 0 }];
+  const ts: PerfTrade[] = [
+    { time: '2026-03-03 10:00:00', profit: 10, risk: 1, rr: 1, symbol: 'XAUUSD', side: 'BUY', tf: '1m' },
+    { time: '2026-03-03 11:00:00', profit: -20, risk: 1, rr: -2, symbol: 'XAUUSD', side: 'BUY', tf: '5m' },
+    { time: '2026-03-03 12:00:00', profit: 8, risk: 1, rr: 1, symbol: 'XAUUSD', side: 'BUY', tf: '1m' },
+  ];
+  const p = computePerformance(ts, fund, filters({ selectedPeriod: 'ALL', selectedTfs: ['1m'], selectedMetric: 'GAIN' }));
+  assert.deepEqual([p.totalTrades, p.netProfit], [2, 18]);
+  // The balance line is the account's own: 100, 110, then 98 (the -20 in between shows in the next point).
+  assert.deepEqual(p.perfBalanceData, [0, 100, 110, 98]);
+  close(p.accountGrowth, (1.1 * (98 / 90) - 1) * 100);
+  assert.equal(p.maxDrawdownAmt, 0);
+  // Each kept trade's % is of the real balance before it.
+  close(p.hourlyDataArr[12], (8 / 90) * 100);
+});
+
+test('a trade left out before the period still counts in the balance the period starts with', () => {
+  const p = computePerformance(trades, funding, filters({ selectedTfs: ['5m'] }));
+  // The 2025 -2 trade (1m) is left out, yet the balance carried into 2026 is still the real 48.
+  assert.equal(p.perfBalanceData[0], 48);
+});
+
+test('weekday and month are the trading day the trade closed in; the hour is when it was entered', () => {
+  // Entered Tue 1 Dec 23:21, closed Wed 2 Dec 00:59; trading days start at 5am, so it is Tuesday's trade.
+  const ts: PerfTrade[] = [
+    { time: '2026-12-02 00:59:00', entryTime: '2026-12-01 23:21:00', profit: 1, risk: 1, rr: 1, symbol: 'XAUUSD', side: 'BUY' },
+  ];
+  const p = computePerformance(ts, [], filters({ selectedPeriod: 'ALL', dayStart: 5 }));
+  const tue = p.activeDowNames.indexOf('Tue'), wed = p.activeDowNames.indexOf('Wed');
+  assert.deepEqual([p.activeDowCounts[tue], p.activeDowCounts[wed]], [1, 0]);
+  assert.equal(p.hourCounts[23], 1);
+  // With days starting at midnight it is Wednesday's.
+  const midnight = computePerformance(ts, [], filters({ selectedPeriod: 'ALL', dayStart: 0 }));
+  assert.equal(midnight.activeDowCounts[midnight.activeDowNames.indexOf('Wed')], 1);
+});
+
+test('a trade closed at 1am on 1 January belongs to the year before, in its December', () => {
+  const ts: PerfTrade[] = [
+    { time: '2027-01-01 01:00:00', entryTime: '2026-12-31 22:00:00', profit: 2, risk: 1, rr: 2, symbol: 'XAUUSD', side: 'BUY' },
+  ];
+  const y2026 = computePerformance(ts, [], filters({ selectedPeriod: '2026', dayStart: 5, selectedMetric: 'RR' }));
+  assert.equal(y2026.totalTrades, 1);
+  assert.equal(y2026.moyRRData[11], 2);
+  assert.equal(computePerformance(ts, [], filters({ selectedPeriod: '2027', dayStart: 5 })).totalTrades, 0);
+});
+
+test('timeframe rows: a trade with several timeframes counts once, under them together; the rows add up', () => {
+  const ts: PerfTrade[] = [
+    { time: '2026-03-03 10:00:00', profit: 4, risk: 1, rr: 1, symbol: 'XAUUSD', side: 'BUY', tf: '1m, 5m' },
+    { time: '2026-03-03 11:00:00', profit: -1, risk: 1, rr: -1, symbol: 'XAUUSD', side: 'BUY', tf: '1m' },
+    { time: '2026-03-03 12:00:00', profit: 2, risk: 1, rr: 1, symbol: 'XAUUSD', side: 'SELL' },
+  ];
+  const p = computePerformance(ts, [], filters({ selectedPeriod: 'ALL' }));
+  assert.deepEqual([p.tfStats['5m+1m'].trades, p.tfStats['1m'].trades, p.tfStats['none'].trades, p.tfStats['5m'].trades], [1, 1, 1, 0]);
+  const rows = Object.values(p.tfStats).reduce((sum, s) => sum + s.pnl, 0);
+  assert.equal(rows, p.netProfit);
+  assert.deepEqual(p.tfMatrixSorted.map(([tf]) => tf), ['5m+1m', 'none', '1m']);
+});
+
 test('direction, timeframe and hold time', () => {
   const p = computePerformance(trades, funding, filters());
   // Of the two buys one won and one broke even; break-evens are left out of the win rate.
@@ -153,6 +214,58 @@ test('monthly gain is measured against the balance the month started with', () =
   const p = computePerformance(trades, funding, filters({ selectedMetric: 'GAIN' }));
   close(p.moyRRData[0]!, (1.5 / 148) * 100);
   close(p.moyRRData[1]!, (0.1 / 149.5) * 100);
+});
+
+test('hour and weekday gain: each trade against the balance just before it, not the first deposit', () => {
+  // A $3.57 first deposit, then $88 more before any trade (as the real account began).
+  const fund = [
+    { time: '2026-03-02 09:00:00', deposit: 3.57, withdraw: 0 },
+    { time: '2026-03-02 09:30:00', deposit: 88, withdraw: 0 },
+  ];
+  const ts: PerfTrade[] = [
+    { time: '2026-03-03 10:05:00', entryTime: '2026-03-03 10:00:00', profit: 9.16, risk: 1, rr: 1, symbol: 'XAUUSD', side: 'BUY' },
+    { time: '2026-03-03 10:35:00', entryTime: '2026-03-03 10:30:00', profit: -2, risk: 1, rr: -1, symbol: 'XAUUSD', side: 'BUY' },
+  ];
+  const p = computePerformance(ts, fund, filters({ selectedPeriod: 'ALL', selectedMetric: 'GAIN' }));
+  // Compounded in the bar: $91.57 to $98.73, about +7.8%, not 256% of the $3.57.
+  const expected = ((1 + 9.16 / 91.57) * (1 - 2 / 100.73) - 1) * 100;
+  close(p.hourlyDataArr[10], expected);
+  const tue = p.activeDowNames.indexOf('Tue');
+  close(p.activeDowData[tue]!, expected);
+});
+
+test('monthly gain: a deposit in the middle of the month is not a gain', () => {
+  // $100, +$10 (10%), then $100 more is deposited, then +$21 on $210 (10%): the month is +21%, not 31% of $100.
+  const fund = [
+    { time: '2026-03-01 09:00:00', deposit: 100, withdraw: 0 },
+    { time: '2026-03-10 09:00:00', deposit: 100, withdraw: 0 },
+  ];
+  const ts: PerfTrade[] = [
+    { time: '2026-03-05 10:00:00', profit: 10, risk: 1, rr: 1, symbol: 'XAUUSD', side: 'BUY' },
+    { time: '2026-03-12 10:00:00', profit: 21, risk: 1, rr: 1, symbol: 'XAUUSD', side: 'BUY' },
+  ];
+  const p = computePerformance(ts, fund, filters({ selectedMetric: 'GAIN' }));
+  close(p.moyRRData[2]!, 21);
+});
+
+test('monthly gain on All: the same month of two years compounds into one bar', () => {
+  const fund = [{ time: '2025-03-01 09:00:00', deposit: 100, withdraw: 0 }];
+  const ts: PerfTrade[] = [
+    { time: '2025-03-05 10:00:00', profit: 10, risk: 1, rr: 1, symbol: 'XAUUSD', side: 'BUY' },
+    { time: '2026-03-05 10:00:00', profit: -11, risk: 1, rr: -1, symbol: 'XAUUSD', side: 'BUY' },
+  ];
+  const p = computePerformance(ts, fund, filters({ selectedPeriod: 'ALL', selectedMetric: 'GAIN' }));
+  // +10% then -10%: 1.1 × 0.9 = 0.99, so -1%.
+  close(p.moyRRData[2]!, -1);
+  close(p.moyRRData[2]!, p.accountGrowth);
+});
+
+test('hour and weekday gain: all the bars multiply out to Account Growth', () => {
+  const p = computePerformance(trades, funding, filters({ selectedMetric: 'GAIN' }));
+  const product = (bars: (number | null)[]) => bars.reduce<number>((acc, v) => acc * (1 + (v ?? 0) / 100), 1);
+  close((product(p.hourlyDataArr) - 1) * 100, p.accountGrowth);
+  close((product(p.activeDowData) - 1) * 100, p.accountGrowth);
+  close((product(p.moyRRData) - 1) * 100, p.accountGrowth);
 });
 
 test('more than 500 events are drawn one point per day', () => {

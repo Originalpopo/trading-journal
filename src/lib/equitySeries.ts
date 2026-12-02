@@ -29,9 +29,9 @@ export interface EquitySeries {
   balance: number[];
   peak: number; // All: highest equity ever (0 before any profit); a range: its highest, counting its start
   peakIndex: number; // where the peak is in this series; 0 = the left edge (All: it came before the range)
-  // The lowest the equity fell between the peak before the latest one and the latest one (the Low line). All: null
-  // when the equity has not yet dipped and made a new high since. A shorter range always has one: with no peak
-  // before its top, the lowest point before the top, or the top itself when the range started there.
+  // The lowest the equity fell between the peak before the latest one and the latest one (the Low line). Every
+  // range, All too, always has one: with no peak before its top, the lowest point before the top, or the top itself
+  // when the line started there.
   low: number | null;
   lowIndex: number; // where that low is in this series; 0 = the left edge
   current: number; // equity now
@@ -107,10 +107,12 @@ export function equitySeries(events: SeriesEvent[], range: ChartRange, now: numb
     ? { label: label(start ?? before.time), equity: before.equity, balance: before.balance }
     : { label: 'Start', equity: 0, balance: 0 };
 
-  // A shorter range: the Peak and Low lines of its own, from its start (the anchor) on.
+  // The Peak and Low lines from the line's start (the anchor) on. On All the anchor is Start ($0), so the peak is the
+  // all-time one; and, as on a shorter range, with no peak before it the Low line falls back as below (2026-12-02:
+  // the user wanted All red under the peak as 1M is, e.g. while the equity has never risen above $0).
   let points = inRange;
   let rangePeak = peak, rangeLow: number | null = lowAt >= 0 ? all[lowAt].equity : null;
-  if (start !== null) {
+  {
     const seq = [anchor.equity, ...inRange.map(p => p.equity)];
     const isHigh = [true];
     let topAt = 0;
