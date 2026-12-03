@@ -1,12 +1,28 @@
-// The system review on the Performance page: a report on each block of 100 trades (1–100, 101–200, …
-// 901–1,000), each read once that many trades exist, so a block's report stays the same as more trades come in.
+// The system review on the Performance page: a report on each block of trades (see reviewBlocks), each read
+// once its trades exist, so a full block's report stays the same as more trades come in.
 // Kept free of app imports so it can be unit-tested with `node --test`.
 import { classifyTrade, summarizeTrades, isOnPlan, type StatTrade } from './stats.ts';
 import { addMoney } from './money.ts';
 import { dayKeyOfTime, type DayStart } from './dayNotes.ts';
 import type { DayTarget } from './dailyTarget.ts';
 
-export const REVIEW_PHASES = [100, 200, 300, 400, 500, 600, 700, 800, 900, 1000] as const;
+// The blocks the trades are read in, without end: 100 trades each up to 1,000, then the size doubles with each
+// tier, five blocks a tier: 200 each to 2,000, 400 each to 4,000, 800 each to 8,000, …
+// `from` is the trade before the block's first (0 for 1–100), `end` its last trade.
+export interface ReviewBlock { from: number; end: number }
+
+// The blocks that have begun with `count` trades: every full one, and the one still filling if any.
+export function reviewBlocks(count: number): ReviewBlock[] {
+  const blocks: ReviewBlock[] = [];
+  let from = 0, size = 100, tierEnd = 1000;
+  while (from < count) {
+    const end = from + size;
+    blocks.push({ from, end });
+    from = end;
+    if (end >= tierEnd) { size *= 2; tierEnd *= 2; }
+  }
+  return blocks;
+}
 
 // How many trades an hour, or how many days that traded on after the target, before a verdict is given.
 export const HOUR_MIN_TRADES = 20;
@@ -168,8 +184,8 @@ export function systemReview(ordered: ReviewTrade[], n: number, targetDays: Map<
   };
 }
 
-// The phase the trade count is working towards (the next one not reached), or null once all ten are.
-export const nextPhase = (count: number): number | null => REVIEW_PHASES.find(p => p > count) ?? null;
+// The trade the block now filling ends at: the next report's trade count.
+export const nextPhase = (count: number): number => reviewBlocks(count + 1).at(-1)!.end;
 
 // The system's score out of 10, from the five checks that can be scored; the losing run, time of day and
 // after-target checks guide how to trade rather than say how good the system is, so they are left out.
@@ -179,7 +195,7 @@ export const nextPhase = (count: number): number | null => REVIEW_PHASES.find(p 
 //   Consistency     20%  both halves above 0 scores 1, one of them 0.5, neither 0.
 //   Biggest win     15%  how much of the biggest win the rest of the trades keep: net R / biggest win R,
 //                        so 1 when the result stays at or above 0 without it, and 0 when the net is not above 0.
-//   Discipline      15%  the share of trades on plan.
+//   Discipline      15%  the share of the report's trades on plan.
 export interface ScorePart {
   key: 'expectancy' | 'profitFactor' | 'consistency' | 'biggestWin' | 'discipline';
   weight: number; // out of 10
@@ -196,7 +212,7 @@ export function systemScore(rep: SystemReport): { total: number; parts: ScorePar
     ['profitFactor', 1.5, clamp01(rep.profitFactor - 1)],
     ['consistency', 2, halvesUp / 2],
     ['biggestWin', 1.5, rep.netR > 0 && rep.largestWinR > 0 ? clamp01(rep.netR / rep.largestWinR) : rep.netR > 0 ? 1 : 0],
-    ['discipline', 1.5, rep.trades > 0 ? rep.onPlan.count / rep.trades : 0],
+    ['discipline', 1.5, rep.onPlan.count + rep.offPlan.count > 0 ? rep.onPlan.count / (rep.onPlan.count + rep.offPlan.count) : 0],
   ];
   const parts = raw.map(([key, weight, value]) => ({ key, weight, value, points: weight * value }));
   return { total: parts.reduce((a, p) => a + p.points, 0), parts };

@@ -1,12 +1,11 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown } from "lucide-react";
 import { useJournalStore } from "@/store/useJournalStore";
 import { useDailyTargets } from "./useDailyTargets";
 import { useTradingDay } from "./useTradingDay";
 import { formatNumber } from "@/lib/utils";
-import { REVIEW_PHASES, inReviewOrder, nextPhase, systemReview, systemScore, type ScorePart } from "@/lib/systemReview";
+import { reviewBlocks, inReviewOrder, nextPhase, systemReview, systemScore, type ScorePart } from "@/lib/systemReview";
 import { cardClass, CardTitle } from "@/components/Card";
 import { Select } from "@/components/Field";
 
@@ -77,32 +76,26 @@ function ScoreRadar({ parts, earlier }: { parts: ScorePart[]; earlier: { parts: 
   );
 }
 
-const FOLD_KEY = "systemReview.folded";
-// Trades in each block of the report.
-const BLOCK = 100;
-
-// The last box of the Performance page: a report on each block of 100 trades (1–100, 101–200, … 901–1,000; the
-// one still filling too), or on all trades so far,
-// over every trade (the Results filters do not apply). Until 100 trades it is folded to its title and the count.
+// The last box of the Performance page: a report on each block of trades (100 each to 1,000, then wider, see
+// reviewBlocks; the one still filling too, from its first trade), or on all trades so far,
+// over every trade (the Results filters do not apply). It opens on the block still filling.
 export default function SystemReview() {
   const { trades } = useJournalStore();
   const { days } = useDailyTargets();
   const { startHour } = useTradingDay();
   const ordered = useMemo(() => inReviewOrder(trades), [trades]);
   const count = ordered.length;
-  const reached = REVIEW_PHASES.filter(p => p <= count);
   const next = nextPhase(count);
 
   // The blocks to choose from, each named by the trade it ends at when full (`end`): the full ones, then the
-  // one still filling (201–257 of 201–300), which keeps its place and becomes full at 300. Until the first block
-  // is full nothing is shown.
-  const latest = reached[reached.length - 1];
-  const blocks: { end: number; from: number; to: number }[] = reached.map(end => ({ end, from: end - BLOCK, to: end }));
-  if (latest && next && count > latest) blocks.push({ end: next, from: latest, to: count });
-  // A block (by its `end`) or "all", every trade so far. The latest full block until one is chosen.
+  // one still filling (201–257 of 201–300, or 1–25 of 1–100 on a new journal), which keeps its place and
+  // becomes full at 300.
+  const blocks = reviewBlocks(count).map(b => ({ ...b, to: Math.min(b.end, count) }));
+  const latest = blocks.filter(b => b.end <= count).at(-1)?.end;
+  // A block (by its `end`) or "all", every trade so far. The newest block, the one filling if any, until one is chosen.
   const [picked, setPicked] = useState<number | "all" | null>(null);
-  const block = picked === "all" ? null : blocks.find(b => b.end === picked) ?? blocks.find(b => b.end === latest) ?? null;
-  const phase = picked === "all" && latest ? "all" : block?.end;
+  const block = picked === "all" ? null : blocks.find(b => b.end === picked) ?? blocks[blocks.length - 1] ?? null;
+  const phase = picked === "all" && count > 0 ? "all" : block?.end;
   // The report covers trades from+1 to `to`; to is 0 with nothing to show.
   const to = phase === "all" ? count : block?.to ?? 0;
   const from = phase === "all" ? 0 : block?.from ?? 0;
@@ -111,42 +104,24 @@ export default function SystemReview() {
   // A second report is drawn faded beneath the chosen one to compare against: a block is set against the block
   // before it (1–100 has none), and All against the latest block.
   const otherTo = !phase ? 0 : phase === "all" ? latest : from;
+  const otherFrom = blocks.find(b => b.end === otherTo)?.from;
   const earlier = useMemo(() => {
-    const rep = otherTo ? systemReview(ordered, otherTo, days, startHour, otherTo - BLOCK) : null;
+    const rep = otherTo && otherFrom !== undefined ? systemReview(ordered, otherTo, days, startHour, otherFrom) : null;
     return rep ? { from: rep.from, to: rep.trades, parts: systemScore(rep).parts } : null;
-  }, [ordered, otherTo, days, startHour]);
-
-  // Folds to its title with a click on it, as a Settings card. Remembered on this device only, so it stays folded
-  // on the next visit; read after the first paint, since the page is built ahead without it.
-  const [isOpen, setIsOpen] = useState(true);
-  useEffect(() => {
-    try { if (localStorage.getItem(FOLD_KEY) === "1") setIsOpen(false); } catch { /* storage blocked: stays open */ }
-  }, []);
-  const toggle = () => setIsOpen(open => {
-    try { localStorage.setItem(FOLD_KEY, open ? "1" : "0"); } catch { /* not remembered, still folds */ }
-    return !open;
-  });
-  const canFold = !!(report && score);
+  }, [ordered, otherTo, otherFrom, days, startHour]);
 
   return (
     <div className={cardClass()}>
-      <button
-        type="button"
-        onClick={toggle}
-        disabled={!canFold}
-        aria-expanded={canFold ? isOpen : undefined}
-        className="w-full flex items-center justify-between gap-3 text-left -m-2 p-2 box-content rounded-box enabled:hover:bg-surface transition-colors disabled:cursor-default"
-      >
+      <div className="flex items-center justify-between gap-3">
         <CardTitle className="whitespace-nowrap">System Review</CardTitle>
         <span className="flex items-center gap-2">
-          <span className="text-small font-bold text-ink-faint tabular-nums whitespace-nowrap" title={next ? `Next report at ${next} trades` : "All 10 reports reached"}>
-            <span className="text-ink">{count}</span>{next ? ` / ${next}` : ""} trades
+          <span className="text-small font-bold text-ink-faint tabular-nums whitespace-nowrap" title={`Next report at ${next.toLocaleString("en-US")} trades`}>
+            <span className="text-ink">{count.toLocaleString("en-US")}</span> / {next.toLocaleString("en-US")} trades
           </span>
-          {canFold && <ChevronDown className={`w-5 h-5 shrink-0 text-ink-faint transition-transform ${isOpen ? "rotate-180" : ""}`} />}
         </span>
-      </button>
+      </div>
 
-      {report && score && isOpen && (
+      {report && score && (
         <>
           {/* Which report: the phases reached so far, then All. */}
           <div className="mt-4">

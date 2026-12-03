@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { systemReview, systemScore, inReviewOrder, nextPhase, REVIEW_PHASES, type ReviewTrade } from './systemReview.ts';
+import { systemReview, systemScore, inReviewOrder, nextPhase, reviewBlocks, type ReviewTrade } from './systemReview.ts';
 import type { DayTarget } from './dailyTarget.ts';
 
 const close = (actual: number, expected: number) =>
@@ -84,10 +84,19 @@ test('on plan and off plan', () => {
 });
 
 test('phases run 100 to 1,000 in steps of 100', () => {
-  assert.deepEqual([...REVIEW_PHASES], [100, 200, 300, 400, 500, 600, 700, 800, 900, 1000]);
+  const ends = reviewBlocks(10000).map(b => b.end);
+  assert.deepEqual(ends.slice(0, 10), [100, 200, 300, 400, 500, 600, 700, 800, 900, 1000]);
+  assert.deepEqual(ends.slice(10, 15), [1200, 1400, 1600, 1800, 2000]);
+  assert.deepEqual(ends.slice(15, 20), [2400, 2800, 3200, 3600, 4000]);
+  assert.deepEqual(ends.slice(20, 25), [4800, 5600, 6400, 7200, 8000]);
+  assert.deepEqual(reviewBlocks(0), []);
+  assert.deepEqual(reviewBlocks(25), [{ from: 0, end: 100 }]);
+  assert.deepEqual(reviewBlocks(1001).at(-1), { from: 1000, end: 1200 });
+  assert.equal(nextPhase(0), 100);
   assert.equal(nextPhase(23), 100);
   assert.equal(nextPhase(100), 200);
-  assert.equal(nextPhase(1000), null);
+  assert.equal(nextPhase(1000), 1200);
+  assert.equal(nextPhase(2000), 2400);
 });
 
 test('the score out of 10 weighs five checks', () => {
@@ -123,4 +132,11 @@ test('a report on a later block counts only its own trades', () => {
   close(r.netR, whole.netR - head.netR);
   assert.equal(r.wins + r.losses + r.bes, 5);
   assert.equal(systemReview(ordered, 5, targetDays, 5, 5), null);
+});
+
+test('on plan in a later block is the share of that block alone', () => {
+  // Trades 6-10 hold the one off-plan trade: 4 of 5 on plan, not 4 of 10.
+  const r = systemReview(inReviewOrder(trades), 10, targetDays, 5, 5)!;
+  const pts = Object.fromEntries(systemScore(r).parts.map(p => [p.key, p.points]));
+  close(pts.discipline, 1.5 * 0.8);
 });
