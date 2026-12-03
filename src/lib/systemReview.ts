@@ -1,5 +1,5 @@
-// The system review on the Performance page: a report on the first 100, 200, … 1,000 trades, each read
-// once that many trades exist, so a phase's report stays the same as more trades come in.
+// The system review on the Performance page: a report on each block of 100 trades (1–100, 101–200, …
+// 901–1,000), each read once that many trades exist, so a block's report stays the same as more trades come in.
 // Kept free of app imports so it can be unit-tested with `node --test`.
 import { classifyTrade, summarizeTrades, isOnPlan, type StatTrade } from './stats.ts';
 import { addMoney } from './money.ts';
@@ -32,7 +32,8 @@ export interface TimeBlock extends RGroup {
 }
 
 export interface SystemReport {
-  trades: number;
+  from: number; // the first trade's number, counted from 1
+  trades: number; // the last trade's number
   firstTime: string;
   lastTime: string;
   // 1. The result
@@ -83,11 +84,12 @@ const BLOCKS = [
 export const inReviewOrder = <T extends ReviewTrade>(trades: T[]): T[] =>
   trades.filter(t => !Number.isNaN(msOf(t.time))).sort((a, b) => msOf(a.time) - msOf(b.time));
 
-// The report on the first `n` trades of `ordered` (see inReviewOrder), or null while there are fewer.
-// `targetDays` and `startHour` place each trade on its trading day for the after-target figures.
-export function systemReview(ordered: ReviewTrade[], n: number, targetDays: Map<string, DayTarget> | null, startHour: DayStart): SystemReport | null {
-  if (n <= 0 || ordered.length < n) return null;
-  const trades = ordered.slice(0, n);
+// The report on trades `from`+1 to `n` of `ordered` (see inReviewOrder), or null while there are fewer.
+// `from` is 0 for a report from the first trade. `targetDays` and `startHour` place each trade on its
+// trading day for the after-target figures.
+export function systemReview(ordered: ReviewTrade[], n: number, targetDays: Map<string, DayTarget> | null, startHour: DayStart, from = 0): SystemReport | null {
+  if (from < 0 || n <= from || ordered.length < n) return null;
+  const trades = ordered.slice(from, n);
   const s = summarizeTrades(trades);
   const rOf = (t: ReviewTrade) => t.rr || 0;
 
@@ -98,7 +100,7 @@ export function systemReview(ordered: ReviewTrade[], n: number, targetDays: Map<
     else if (outcome === 'loss') lossRs.push(rOf(t));
   }
   const netR = trades.reduce((a, t) => a + rOf(t), 0);
-  const half = Math.floor(n / 2);
+  const half = Math.floor(trades.length / 2);
   const largestWinR = winRs.length ? Math.max(...winRs) : 0;
 
   // Time of day by entry time, as the Hour of Day chart.
@@ -110,7 +112,7 @@ export function systemReview(ordered: ReviewTrade[], n: number, targetDays: Map<
   const hours = byHour.map(group);
   const blocks = BLOCKS.map(b => ({ ...b, ...group(byHour.slice(b.from, b.to).flat()) }));
 
-  // After the target: a trade entered after its day's target was reached. The first n trades end with the
+  // After the target: a trade entered after its day's target was reached. The trades end with the
   // n-th one closed, so a day counts as reached only if it got there by then.
   let afterTarget: SystemReport['afterTarget'] = null;
   if (targetDays && targetDays.size > 0) {
@@ -139,6 +141,7 @@ export function systemReview(ordered: ReviewTrade[], n: number, targetDays: Map<
   }
 
   return {
+    from: from + 1,
     trades: n,
     firstTime: trades[0].time,
     lastTime: trades[trades.length - 1].time,

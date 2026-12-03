@@ -33,7 +33,7 @@ const ring = (shares: number[]) => shares.map((v, i) => spoke(i, v).map(n => n.t
 // Where each name sits, just outside its spoke's tip.
 const LABEL_AT: [number, number][] = [[170, 16], [298, 102], [252, 258], [88, 258], [42, 102]];
 
-function ScoreRadar({ parts, earlier }: { parts: ScorePart[]; earlier: { trades: number; parts: ScorePart[] } | null }) {
+function ScoreRadar({ parts, earlier }: { parts: ScorePart[]; earlier: { parts: ScorePart[] } | null }) {
   const shares = parts.map(p => Math.min(1, Math.max(0, p.value)));
   // The radar stretches with the card, and its text would stretch with it; the text size is set against the
   // radar's width on screen instead, so the names stay 11px on any screen.
@@ -78,8 +78,11 @@ function ScoreRadar({ parts, earlier }: { parts: ScorePart[]; earlier: { trades:
 }
 
 const FOLD_KEY = "systemReview.folded";
+// Trades in each block of the report.
+const BLOCK = 100;
 
-// The last box of the Performance page: a report on trades 1–100, 1–200, … 1–1,000, or on all trades so far,
+// The last box of the Performance page: a report on each block of 100 trades (1–100, 101–200, … 901–1,000; the
+// one still filling too), or on all trades so far,
 // over every trade (the Results filters do not apply). Until 100 trades it is folded to its title and the count.
 export default function SystemReview() {
   const { trades } = useJournalStore();
@@ -90,25 +93,28 @@ export default function SystemReview() {
   const reached = REVIEW_PHASES.filter(p => p <= count);
   const next = nextPhase(count);
 
-  // A phase (trades 1–N) or "all", every trade so far. Until the first phase is reached nothing is shown.
-  const [picked, setPicked] = useState<number | "all" | null>(null);
+  // The blocks to choose from, each named by the trade it ends at when full (`end`): the full ones, then the
+  // one still filling (201–257 of 201–300), which keeps its place and becomes full at 300. Until the first block
+  // is full nothing is shown.
   const latest = reached[reached.length - 1];
-  const phase = picked === "all" ? (latest ? "all" : undefined) : picked && picked <= count ? picked : latest;
-  const reportSize = phase === "all" ? count : phase;
-  const report = useMemo(() => (reportSize ? systemReview(ordered, reportSize, days, startHour) : null), [ordered, reportSize, days, startHour]);
+  const blocks: { end: number; from: number; to: number }[] = reached.map(end => ({ end, from: end - BLOCK, to: end }));
+  if (latest && next && count > latest) blocks.push({ end: next, from: latest, to: count });
+  // A block (by its `end`) or "all", every trade so far. The latest full block until one is chosen.
+  const [picked, setPicked] = useState<number | "all" | null>(null);
+  const block = picked === "all" ? null : blocks.find(b => b.end === picked) ?? blocks.find(b => b.end === latest) ?? null;
+  const phase = picked === "all" && latest ? "all" : block?.end;
+  // The report covers trades from+1 to `to`; to is 0 with nothing to show.
+  const to = phase === "all" ? count : block?.to ?? 0;
+  const from = phase === "all" ? 0 : block?.from ?? 0;
+  const report = useMemo(() => (to ? systemReview(ordered, to, days, startHour, from) : null), [ordered, from, to, days, startHour]);
   const score = report ? systemScore(report) : null;
-  // A second report is drawn faded beneath the chosen one to compare against. With a phase chosen it is always
-  // All (every trade so far); when the count sits exactly on that phase All would be the same report, so the
-  // phase before it is used. With All chosen it is the latest phase (or the one before, as above).
-  const other = !phase
-    ? null
-    : phase === "all"
-      ? (latest < count ? latest : reached[reached.length - 2] ?? null)
-      : phase < count ? count : reached[reached.findIndex(p => p === phase) - 1] ?? null;
+  // A second report is drawn faded beneath the chosen one to compare against: a block is set against the block
+  // before it (1–100 has none), and All against the latest block.
+  const otherTo = !phase ? 0 : phase === "all" ? latest : from;
   const earlier = useMemo(() => {
-    const rep = other ? systemReview(ordered, other, days, startHour) : null;
-    return other && rep ? { trades: other, isAll: other === count, parts: systemScore(rep).parts } : null;
-  }, [ordered, other, count, days, startHour]);
+    const rep = otherTo ? systemReview(ordered, otherTo, days, startHour, otherTo - BLOCK) : null;
+    return rep ? { from: rep.from, to: rep.trades, parts: systemScore(rep).parts } : null;
+  }, [ordered, otherTo, days, startHour]);
 
   // Folds to its title with a click on it, as a Settings card. Remembered on this device only, so it stays folded
   // on the next visit; read after the first paint, since the page is built ahead without it.
@@ -151,8 +157,8 @@ export default function SystemReview() {
               onChange={e => setPicked(e.target.value === "all" ? "all" : Number(e.target.value))}
               className="tabular-nums"
             >
-              {reached.map(p => (
-                <option key={p} value={p}>Trades 1–{p.toLocaleString("en-US")}</option>
+              {blocks.map(b => (
+                <option key={b.end} value={b.end}>Trades {(b.from + 1).toLocaleString("en-US")}–{b.to.toLocaleString("en-US")}</option>
               ))}
               <option value="all">All (1–{count.toLocaleString("en-US")})</option>
             </Select>
@@ -167,14 +173,19 @@ export default function SystemReview() {
                 {formatNumber(score.total)}<span className="text-body font-bold text-ink-faint"> / 10</span>
               </p>
               <p className="mt-2 text-caption font-semibold text-ink-faint">
-                Trades 1–{report.trades} · {dateOf(report.firstTime)} – {dateOf(report.lastTime)}
+                {phase === "all" ? "All" : "Trades"} {report.from}–{report.trades} · {dateOf(report.firstTime)} – {dateOf(report.lastTime)}
               </p>
               {earlier && (
                 <p className="mt-1 text-caption font-semibold text-ink-faint flex items-center gap-1.5 justify-center md:justify-start">
                   <svg width="18" height="6" aria-hidden><line x1="0" y1="3" x2="18" y2="3" className="stroke-ink-disabled" strokeWidth={1.5} strokeDasharray="4 3" /></svg>
-                  {earlier.isAll ? `All (1–${earlier.trades})` : `Trades 1–${earlier.trades}`}
+                  Trades {earlier.from}–{earlier.to}
                 </p>
               )}
+              {/* The chosen report's own line, solid orange as on the radar. */}
+              <p className="mt-1 text-caption font-semibold text-ink-faint flex items-center gap-1.5 justify-center md:justify-start">
+                <svg width="18" height="6" aria-hidden><line x1="0" y1="3" x2="18" y2="3" className="stroke-accent" strokeWidth={2} /></svg>
+                {phase === "all" ? "All" : "Trades"} {report.from}–{report.trades}
+              </p>
             </div>
           </div>
         </>

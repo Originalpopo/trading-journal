@@ -111,3 +111,16 @@ test('the score out of 10 weighs five checks', () => {
   close(p5.biggestWin, 1.5 * (1 / 5));
   close(p5.discipline, 1.5);
 });
+
+test('a report on a later block counts only its own trades', () => {
+  const ordered = inReviewOrder(trades);
+  const r = systemReview(ordered, 10, targetDays, 5, 5)!;
+  assert.equal(r.from, 6);
+  assert.equal(r.trades, 10);
+  assert.equal(r.firstTime, ordered[5].time);
+  const whole = systemReview(ordered, 10, targetDays, 5)!;
+  const head = systemReview(ordered, 5, targetDays, 5)!;
+  close(r.netR, whole.netR - head.netR);
+  assert.equal(r.wins + r.losses + r.bes, 5);
+  assert.equal(systemReview(ordered, 5, targetDays, 5, 5), null);
+});
