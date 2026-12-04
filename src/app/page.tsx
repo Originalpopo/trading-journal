@@ -36,6 +36,7 @@ import { hoverDelayPlugin } from "@/lib/chartTooltip";
 import { themeColor } from '@/lib/themeColors';
 import { cardClass, CardTitle } from "@/components/Card";
 import { StreakBar } from "@/components/PieceBar";
+import { SystemScoreCard } from "@/components/SystemReview";
 const LAST_DOT_RADIUS = 6;
 // A dot on the Equity line's last point (its number is on the chart's title line): orange, or red while the equity
 // is below the Low line.
@@ -387,7 +388,7 @@ export default function Dashboard() {
       netRR: summary.netRR, profitFactor: summary.profitFactor,
       // A stop moved to break-even and hit is about 0R whatever 1R was, so only the others matter.
       estimatedRCount: trades.filter(t => t.riskIsEstimate && t.resultType !== 'BE').length,
-      expectancyR: summary.expectancyR, expectedPayoff: summary.expectedPayoff, sharpeRatio: summary.sharpeRatio,
+      expectancyR: summary.expectancyR, expectedPayoff: summary.expectedPayoff,
       avgTPRR: summary.avgTPRR, maxTPRR: summary.maxTPRR,
       avgSLRR: summary.avgSLRR, maxSLRR: summary.maxSLRR,
       maxStreakW: summary.maxConsWinCount, maxStreakL: summary.maxConsLossCount,
@@ -525,7 +526,6 @@ export default function Dashboard() {
   // Measured on the trading result alone, in R (comparable at any account size) or in dollars.
   const displayDD = data.drawdowns[ddMode];
   const isRMode = ddMode === 'r';
-  const ddMax = isRMode ? displayDD.max : displayDD.maxPercent;
   const ddActive = isRMode ? displayDD.active : displayDD.activePercent;
   const ddUnit = isRMode ? ' R' : '%';
   const ddDays = displayDD.peakTime ? Math.max(0, Math.floor((now - displayDD.peakTime) / 86_400_000)) : 0;
@@ -738,9 +738,9 @@ export default function Dashboard() {
           </div>
         </div>
 
-        <div className={cardClass("space-y-5")}>
+        <div className={cardClass("flex flex-col h-full")}>
           <CardTitle className="mb-4">Reward to Risk</CardTitle>
-          <div className="space-y-4 pt-2">
+          <div className="flex-1 flex flex-col space-y-4 pt-2">
             <div className="flex justify-between items-center">
               <span className="text-caption font-bold text-ink-faint">Avg TP RR</span>
               <span className="text-small font-black text-accent">{formatNumber(data.avgTPRR)} R</span>
@@ -757,8 +757,9 @@ export default function Dashboard() {
               <span className="text-caption font-bold text-ink-faint">Max SL RR</span>
               <span className="text-small font-black text-loss">{data.maxSLRR < 0 ? formatNumber(data.maxSLRR) : '0.00'} R</span>
             </div>
-            {/* The longest runs of losses and wins, the same bar as Performance's Streaks. */}
-            <div className="pt-2 border-t border-line">
+            {/* The longest runs of losses and wins, the same bar as Performance's Streaks; held to the card's foot,
+                level with On Plan in a Row beside it. */}
+            <div className="mt-auto pt-2 border-t border-line">
               <StreakBar maxLoss={data.maxStreakL || 0} maxWin={data.maxStreakW || 0} />
             </div>
           </div>
@@ -769,10 +770,10 @@ export default function Dashboard() {
             <CardTitle>Drawdown</CardTitle>
           </div>
 
-          <div className="flex items-stretch justify-between gap-4 pt-2 flex-1 min-h-[200px] mb-8">
-            <div className="flex flex-col justify-between z-10 flex-1 pr-2 py-1">
-              {/* Active DD first: the drawdown under way now, then the deepest there has been. In $ mode the dollars
-                  sit after the label, so no line moves when switching R and $. */}
+          {/* The drawdown under way: its figures and the R/$ switch on the left, the gauge beside them, as tall. */}
+          <div className="flex items-stretch justify-between gap-4 pt-2 flex-1 min-h-[120px]">
+            <div className="flex flex-col justify-between gap-3 z-10 flex-1 pr-2 py-1">
+              {/* In $ mode the dollars sit after the label, so no line moves when switching R and $. */}
               <div>
                 <p className="text-label font-black text-ink-faint uppercase tracking-widest mb-1">
                   Active DD
@@ -789,18 +790,23 @@ export default function Dashboard() {
                 {longestText && <p className="text-label font-normal text-ink-faint">{longestText}</p>}
               </div>
 
-              <div className="w-full border-t border-line my-auto"></div>
-
-              <div>
-                <p className="text-label font-black text-ink-faint uppercase tracking-widest mb-1">
-                  Max DD
-                  {!isRMode && (
-                    <span className="ml-1.5 normal-case tracking-normal font-bold text-ink-muted" title="The same drop as the % below, in dollars.">
-                      {isPrivacyMode ? '***' : `$${formatNumber(displayDD.maxPercentAmount)}`}
-                    </span>
-                  )}
-                </p>
-                <p className="text-figure font-black text-loss">{formatNumber(ddMax)}{ddUnit}</p>
+              <div className="flex">
+                <div className="flex items-center bg-surface-2 p-0.5 rounded-tag border border-line shadow-card">
+                  {([['r', 'R', 'Drawdown of your cumulative R'], ['usd', '$', 'Drawdown of your cumulative profit and loss in dollars']] as const).map(([mode, label, hint]) => (
+                    <button
+                      key={mode}
+                      onClick={() => setDdMode(mode)}
+                      title={`${hint}; deposits and withdrawals are not counted`}
+                      className={`text-label font-bold px-5 py-1.5 md:py-1 rounded-tag transition-all ${
+                        ddMode === mode
+                          ? 'bg-card text-ink shadow-raised'
+                          : 'text-ink-faint hover:text-ink'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 
@@ -823,81 +829,28 @@ export default function Dashboard() {
               />
             </div>
           </div>
-          
-          {/* Lined up with the figures on the left (the card's 24px padding). */}
-          <div className="absolute bottom-4 left-6 flex">
-            <div className="flex items-center bg-surface-2 p-0.5 rounded-tag border border-line shadow-card">
-              {([['r', 'R', 'Drawdown of your cumulative R'], ['usd', '$', 'Drawdown of your cumulative profit and loss in dollars']] as const).map(([mode, label, hint]) => (
-                <button
-                  key={mode}
-                  onClick={() => setDdMode(mode)}
-                  title={`${hint}; deposits and withdrawals are not counted`}
-                  className={`text-label font-bold px-5 py-1.5 md:py-1 rounded-tag transition-all ${
-                    ddMode === mode
-                      ? 'bg-card text-ink shadow-raised'
-                      : 'text-ink-faint hover:text-ink'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
+
+          {/* Under a line across the card: how long the trading has kept to plan, the other "right now" figure. */}
+          <div className="flex justify-between items-center gap-3 mt-4 pt-4 border-t border-line"
+            title="Days: trading days in a row with every trade on plan, no rule broken in the day's note (days without trades are skipped). Trades: trades in a row marked On Plan.">
+            <div className="min-w-0">
+              <p className="text-small font-bold text-ink-faint">On Plan in a Row</p>
+              <p className="text-label font-semibold text-ink-faint">Best {streak.best} {streak.best === 1 ? 'day' : 'days'} · {tradeStreak.best} {tradeStreak.best === 1 ? 'trade' : 'trades'}</p>
+            </div>
+            {/* Days on top; the trades under it, in the line the best run takes on the left. */}
+            <div className="shrink-0 text-right">
+              <span className="font-black text-ink flex items-center justify-end gap-1">
+                {streak.current} <span className="text-caption font-bold text-ink-faint">{streak.current === 1 ? 'day' : 'days'}</span>
+              </span>
+              <p className="text-label font-semibold text-ink-faint">
+                <span className="font-black text-ink">{tradeStreak.current}</span> {tradeStreak.current === 1 ? 'trade' : 'trades'}
+              </p>
             </div>
           </div>
         </div>
 
-        <div className={cardClass("flex flex-col space-y-5 h-full")}>
-          <CardTitle className="mb-4">Performance</CardTitle>
-          <div className="space-y-4 pt-2">
-            <div className="flex justify-between items-center">
-              <span className="text-small font-bold text-ink-faint">Profit Factor</span>
-              <span className="font-black text-ink">{formatNumber(data.profitFactor)}</span>
-            </div>
-            <div className="flex justify-between items-center">
-              <span className="text-small font-bold text-ink-faint">Expectancy</span>
-              {/* The average trade in the dollars it really made, and in R, as if every trade risked the same. */}
-              <span className="font-black text-ink">
-                {!isPrivacyMode && (
-                  <span className="mr-1.5 text-caption font-bold text-ink-faint" title="Average profit per trade in dollars">
-                    {data.expectedPayoff < 0 ? '-' : ''}${formatNumber(Math.abs(data.expectedPayoff))}
-                  </span>
-                )}
-                {formatNumber(data.expectancyR)} R
-              </span>
-            </div>
-            <div className="flex justify-between items-center">
-              <span className="text-small font-bold text-ink-faint">Sharpe Ratio</span>
-              <span className="font-black text-ink">{formatNumber(data.sharpeRatio)}</span>
-            </div>
-            <div className="flex justify-between items-center">
-              <span className="text-small font-bold text-ink-faint">Net RR</span>
-              <span className="font-black text-ink">
-                {formatNumber(data.netRR)} R
-              </span>
-            </div>
-            {/* One row, label over the best run, so the card stays the height of its neighbours. */}
-            <div className="flex justify-between items-center gap-3 pt-4 border-t border-line"
-              title="Days: trading days in a row with every trade on plan, no rule broken in the day's note (days without trades are skipped). Trades: trades in a row marked On Plan.">
-              <div className="min-w-0">
-                <p className="text-small font-bold text-ink-faint">On Plan in a Row</p>
-                <p className="text-label font-semibold text-ink-faint">Best {streak.best} {streak.best === 1 ? 'day' : 'days'} · {tradeStreak.best} {tradeStreak.best === 1 ? 'trade' : 'trades'}</p>
-              </div>
-              {/* Days on top, as before; the trades under it, in the line the best run takes on the left. */}
-              <div className="shrink-0 text-right">
-                <span className="font-black text-ink flex items-center justify-end gap-1">
-                  {streak.current} <span className="text-caption font-bold text-ink-faint">{streak.current === 1 ? 'day' : 'days'}</span>
-                </span>
-                <p className="text-label font-semibold text-ink-faint">
-                  <span className="font-black text-ink">{tradeStreak.current}</span> {tradeStreak.current === 1 ? 'trade' : 'trades'}
-                </p>
-              </div>
-            </div>
-            {data.estimatedRCount > 0 && (
-              <p className="text-label font-semibold text-ink-faint text-right" title="Their first stop is unknown, so R uses the default 1R. Enter the first stop on the trade (marked ≈ in History) to make it exact.">
-                ≈ {data.estimatedRCount} {data.estimatedRCount > 1 ? 'trades' : 'trade'} on a default 1R
-              </p>
-            )}
-          </div>
-        </div>
+        {/* The System Review's radar for the newest block of trades; opens the review on the Performance page. */}
+        <SystemScoreCard />
 
       </div>
     </div>

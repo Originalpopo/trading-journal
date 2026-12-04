@@ -749,6 +749,8 @@ export default function PerformancePage() {
             <div className="flex justify-between"><span className="text-ink-muted">Max DD</span><span className="font-bold text-loss">{formatCurrency(data.maxDrawdownAmt)}</span></div>
             <div className="flex justify-between"><span className="text-ink-muted">Max DD (%)</span><span className="font-bold text-loss">{formatNumber(data.maxDrawdownPct)}%</span></div>
             <div className="flex justify-between pt-1"><span className="text-ink-muted">Recovery</span><span className="font-bold text-ink">{formatNumber(data.recoveryFactor)}</span></div>
+            {/* Beside Recovery, the other result-against-risk figure (moved from the Dashboard 2026-12-04). */}
+            <div className="flex justify-between" title="Average profit per trade ÷ how much trade results spread (standard deviation), in dollars"><span className="text-ink-muted">Sharpe Ratio</span><span className="font-bold text-ink">{formatNumber(data.sharpeRatio)}</span></div>
           </div>
           <div className="pt-1 px-[21px] space-y-4">
             <div className="text-label font-bold text-ink-muted uppercase tracking-widest border-b border-line pb-1.5 mb-2">Streaks</div>
