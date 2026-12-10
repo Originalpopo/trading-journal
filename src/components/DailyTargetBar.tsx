@@ -113,7 +113,8 @@ function TodayRing({ target, pnl, deepPnl, size }: { target?: number; pnl?: numb
   const innerStroke = size >= 70 ? 3 : 2, innerR = r - stroke / 2 - 2 - innerStroke / 2, innerLength = 2 * Math.PI * innerR;
   const lossTurn = `rotate(-90 ${c} ${c}) scale(1 -1) translate(0 -${size})`; // from the top, anticlockwise
   const tone = value > 0 ? "text-accent" : value < 0 ? "text-loss" : "text-ink";
-  const percent = target ? String(Math.round((value / target) * 100)) : "0"; // the figure; its % sign is drawn smaller
+  // The figure without a sign (the colour tells a loss from a gain); its % sign is drawn smaller.
+  const percent = target ? String(Math.abs(Math.round((value / target) * 100))) : "0";
   // The figure (with its % sign, smaller, to leave the figure more room) never touches a line: it shrinks to fit the room inside the innermost line there is (the grey one when
   // it shows, else the ring), measured across at the text's top and bottom edges, 3px clear of it on each side.
   const textRef = useRef<HTMLSpanElement>(null);
