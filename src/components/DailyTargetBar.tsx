@@ -167,16 +167,16 @@ const weekdayName = (date: string) => new Date(`${date}T00:00:00`).toLocaleDateS
 
 // One circle per trading day of the week (Monday to Friday, plus a weekend day that was traded): orange with a tick once the day reached its target, a ring filling up
 // by its P&L, bigger, for today (TodayRing), an orange ring with an orange tick for a day traded that ended short of it but not below
-// zero, a red ring with a cross for one that ended below zero, an empty grey dashed ring
-// for a day with no trade at all, and an empty grey ring for days to come.
+// zero, a red ring with a cross for one that ended below zero, an empty grey ring (a shade darker than
+// a day to come's) for a day with no trade at all, and an empty grey ring for days to come.
 // Pointing at a circle shows its date and, for a day with a target, that target (its % while in privacy mode).
 function WeekSteps({ steps, today, todaySize, isPrivacyMode }: { steps: WeekdayTarget[]; today: string; todaySize: number; isPrivacyMode: boolean }) {
   const circle: Record<WeekdayState, string> = {
     hit: "bg-accent text-white",
     today: "", // today is drawn by TodayRing
-    missed: "border-2 border-accent text-accent",
-    noTrades: "border-2 border-dashed border-ink-disabled bg-surface",
-    upcoming: "border-2 border-line",
+    missed: "border-4 border-accent text-accent",
+    noTrades: "border-4 border-ink-disabled", // a solid grey ring, as days to come, a shade darker
+    upcoming: "border-4 border-line",
   };
   const SMALL = 24; // px, the other days' circles
   const sizeOf = (date: string) => (date === today ? todaySize : SMALL);
@@ -198,7 +198,7 @@ function WeekSteps({ steps, today, todaySize, isPrivacyMode }: { steps: WeekdayT
             // The line into a day is orange once that day has come.
             <div
               key={`line-${date}`}
-              className={`absolute h-0.5 -translate-y-1/2 rounded-full ${state === "upcoming" ? "bg-line" : "bg-accent"}`}
+              className={`absolute h-2 -translate-y-1/2 rounded-full ${state === "upcoming" ? "bg-line" : "bg-accent"}`}
               style={{ top: todaySize / 2, left: `calc(${at(i - 1)}% + ${from}px)`, width: `calc(${at(i) - at(i - 1)}% - ${from + to}px)` }}
             />
           );
@@ -210,7 +210,7 @@ function WeekSteps({ steps, today, todaySize, isPrivacyMode }: { steps: WeekdayT
           return (
             <div
               key={date}
-              className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-full flex items-center justify-center ${isToday ? "" : isLoss ? "border-2 border-loss text-loss" : circle[state]}`}
+              className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-full flex items-center justify-center ${isToday ? "" : isLoss ? "border-4 border-loss text-loss" : circle[state]}`}
               style={{ left: `${at(i)}%`, top: todaySize / 2, width: size, height: size }}
               title={dayTitle(date, target, pnl, isPrivacyMode)}
             >
