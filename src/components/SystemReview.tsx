@@ -16,38 +16,28 @@ const dateOf = (time: string) =>
 
 const SCORE_NAMES: Record<ScorePart["key"], string> = {
   expectancy: "Expectancy",
-  profitFactor: "Profit factor",
+  avgLoss: "Avg loss",
+  maxDrawdown: "Max DD",
   consistency: "Consistency",
-  biggestWin: "Biggest win",
   discipline: "On plan",
 };
 
-// The radar: five spokes, one per scored part, Expectancy at the top and clockwise in systemScore's order.
-// Each point sits at the part's share of its full points, so a full pentagon is 10/10.
+// The radar: one spoke per scored part (seven), Expectancy at the top and clockwise in systemScore's order.
+// Each point sits at the part's share of its full points, so a full outline is 10/10.
 const CX = 170, CY = 150, RADIUS = 110;
-const spoke = (i: number, share: number) => {
-  const angle = (-90 + i * 72) * Math.PI / 180;
-  return [CX + RADIUS * share * Math.cos(angle), CY + RADIUS * share * Math.sin(angle)] as const;
-};
-const ring = (shares: number[]) => shares.map((v, i) => spoke(i, v).map(n => n.toFixed(1)).join(",")).join(" ");
-// Where each label sits, just outside its spoke's tip: the top one stands on the tip (its last line at y),
-// the side ones start beside it, the bottom ones hang under it.
-const LABEL_AT: { x: number; y: number; anchor: "start" | "middle" | "end" }[] = [
-  { x: 170, y: 26, anchor: "middle" },
-  { x: 286, y: 104, anchor: "start" },
-  { x: 252, y: 260, anchor: "middle" },
-  { x: 88, y: 260, anchor: "middle" },
-  { x: 54, y: 104, anchor: "end" },
-];
+const angleOf = (i: number, n: number) => (-90 + i * 360 / n) * Math.PI / 180;
+const spoke = (i: number, n: number, share: number) =>
+  [CX + RADIUS * share * Math.cos(angleOf(i, n)), CY + RADIUS * share * Math.sin(angleOf(i, n))] as const;
+const ring = (shares: number[]) => shares.map((v, i) => spoke(i, shares.length, v).map(n => n.toFixed(1)).join(",")).join(" ");
 // The drawing's width in its own units: the radar's 340, with room for the side labels.
 const VIEW_W = 460;
 
 // What each part measures and how its points are given, shown on pointing at its label (Thai, as the verdicts).
 const SCORE_HINTS: Record<ScorePart["key"], string> = {
   expectancy: "กำไรเฉลี่ยต่อเทรด เป็น R\n0 R หรือต่ำกว่า ได้ 0 · 0.5 R ขึ้นไป ได้เต็ม 3.5",
-  profitFactor: "กำไรรวม ÷ ขาดทุนรวม\n1 หรือต่ำกว่า ได้ 0 · 2 ขึ้นไป ได้เต็ม 1.5",
+  avgLoss: "ขาดทุนเฉลี่ยของไม้ที่แพ้ เป็น R: คุม SL ไว้ที่ 1 R ได้แค่ไหน\n−1 R หรือน้อยกว่า ได้เต็ม 1.5 · −1.5 R หรือมากกว่า ได้ 0 · ไม่มีไม้แพ้ ได้เต็ม",
+  maxDrawdown: "ทุนลดลงจากจุดสูงสุดลึกที่สุดกี่ R ในช่วงนี้\nคะแนนคิดจาก R รวม ÷ DD นี้: 3 เท่าขึ้นไป ได้เต็ม 1.5 · R รวมไม่กำไร ได้ 0",
   consistency: "R เฉลี่ยต่อเทรด ครึ่งแรก / ครึ่งหลังของช่วงนี้\nกำไรทั้งสองครึ่ง ได้เต็ม 2 · ครึ่งเดียว ได้ 1 · ไม่มีครึ่งไหนกำไร ได้ 0",
-  biggestWin: "R รวมเมื่อไม่นับเทรดที่ชนะมากที่สุด: กำไรพึ่งเทรดเดียวแค่ไหน\nยังไม่ติดลบ ได้เต็ม 1.5 · ยิ่งกำไรมาจากเทรดนั้นมาก ยิ่งได้น้อย · รวมทั้งหมดไม่กำไร ได้ 0",
   discipline: "สัดส่วนเทรดที่ทำตามแผน (On Plan)\n100% ได้เต็ม 1.5",
 };
 
@@ -56,11 +46,10 @@ const SCORE_HINTS: Record<ScorePart["key"], string> = {
 function realValue(key: ScorePart["key"], rep: SystemReport): string {
   switch (key) {
     case "expectancy": return `${formatNumber(rep.expectancyR)} R`;
-    case "profitFactor": return formatNumber(rep.profitFactor);
+    case "avgLoss": return rep.losses ? `${formatNumber(rep.avgLossR)} R` : "No losses";
+    case "maxDrawdown": return `${formatNumber(rep.maxDrawdownR)} R`;
     // R per trade in the first half / the second half.
     case "consistency": return `${formatNumber(rep.firstHalfR)} / ${formatNumber(rep.secondHalfR)} R`;
-    // What the other trades make without the biggest win.
-    case "biggestWin": return `${formatNumber(rep.netRWithoutLargest)} R w/o it`;
     case "discipline": {
       const all = rep.onPlan.count + rep.offPlan.count;
       return `${formatNumber(all ? rep.onPlan.count / all * 100 : 0)}%`;
@@ -69,60 +58,71 @@ function realValue(key: ScorePart["key"], rep: SystemReport): string {
 }
 
 type View = { x: number; y: number; w: number; h: number };
-const FULL_VIEW: View = { x: -60, y: -14, w: VIEW_W, h: 312 };
+type Placed = { x: number; y: number; anchor: "start" | "middle" | "end" }[];
+
+// Where each label sits just outside its spoke's tip, and the box the radar and its labels fill, in the drawing's
+// units. `s` is one screen pixel in those units (the labels stay 11px on screen), `widths` each label's width on
+// screen, px. A label over a tip stands on it (its last line just above), one under a tip hangs from it, one
+// beside a tip is centred on it; one to the right grows rightward, one to the left leftward, so none meet.
+function placeLabels(n: number, s: number, lines: number, widths: number[]): { at: Placed; top: number; bottom: number; left: number; right: number } {
+  const fs = 11 * s, lh = fs * 1.25, gap = 7 * s;
+  let top = CY - RADIUS, bottom = CY, left = CX, right = CX;
+  const at: Placed = [];
+  for (let i = 0; i < n; i++) {
+    const c = Math.cos(angleOf(i, n)), sn = Math.sin(angleOf(i, n));
+    const [tx, ty] = spoke(i, n, 1);
+    bottom = Math.max(bottom, ty);
+    left = Math.min(left, tx);
+    right = Math.max(right, tx);
+    const anchor = Math.abs(c) < 0.25 ? "middle" : c > 0 ? "start" : "end";
+    const beside = Math.abs(sn) <= 0.35;
+    const x = beside ? tx + Math.sign(c) * gap : tx;
+    const y = sn < -0.35 ? ty - gap - 0.25 * fs - (lines - 1) * lh // the first line's baseline
+      : sn > 0.35 ? ty + gap + 0.8 * fs
+      : ty - (lines - 1) * lh / 2 + 0.35 * fs;
+    at.push({ x, y, anchor });
+    const w = (widths[i] ?? 60) * s;
+    top = Math.min(top, y - 0.8 * fs);
+    bottom = Math.max(bottom, y + (lines - 1) * lh + 0.25 * fs);
+    left = Math.min(left, anchor === "start" ? x : anchor === "middle" ? x - w / 2 : x - w);
+    right = Math.max(right, anchor === "end" ? x : anchor === "middle" ? x + w / 2 : x + w);
+  }
+  return { at, top, bottom, left: left - 2 * s, right: right + 2 * s };
+}
 
 // The small radar (the Dashboard's card) fills the box it is given (`cw` × `ch`, px), as big as its labels let
-// it. Those stay 11px whatever the size (`widths`: each one's width on screen, px), so they take more of the
-// drawing the smaller it is, and carry short names (SHORT_NAMES). The side two sit beside their tips, the bottom
-// two grow outward from under theirs, so they never meet.
-// `s` is one screen pixel in the drawing's units; the frame it gives sets `s` again, so it is worked out a few
-// times over.
-type Placed = { x: number; y: number; anchor: "start" | "middle" | "end" }[];
-const TIP_SIDE_X = CX + RADIUS * Math.cos(18 * Math.PI / 180); // the side tips, either way from CX
-const TIP_SIDE_Y = CY - RADIUS * Math.sin(18 * Math.PI / 180);
-const TIP_BOTTOM_Y = CY + RADIUS * Math.sin(54 * Math.PI / 180); // the bottom tips
+// it. Those stay 11px whatever the size, so they take more of the drawing the smaller it is, and carry short
+// names (SHORT_NAMES). The frame it gives sets `s` again, so it is worked out a few times over.
+function fitCompact(n: number, cw: number, ch: number, widths: number[]): { view: View; s: number; at: Placed } {
+  let s = 1;
+  let placed = placeLabels(n, s, 2, widths);
+  for (let k = 0; k < 12; k++) {
+    placed = placeLabels(n, s, 2, widths);
+    s = Math.max((placed.right - placed.left) / cw, (placed.bottom - placed.top) / ch);
+  }
+  placed = placeLabels(n, s, 2, widths);
+  const w = cw * s, h = ch * s;
+  return {
+    view: { x: (placed.left + placed.right) / 2 - w / 2, y: (placed.top + placed.bottom) / 2 - h / 2, w, h },
+    s,
+    at: placed.at,
+  };
+}
 // The small radar's names, short enough to leave it room, still plain (the full name shows on pointing at one).
 const SHORT_NAMES: Record<ScorePart["key"], string> = {
   expectancy: "Expectancy",
-  profitFactor: "PF",
+  avgLoss: "Avg loss",
+  maxDrawdown: "Max DD",
   consistency: "Consistency",
-  biggestWin: "Biggest win",
   discipline: "On plan",
 };
-function fitCompact(cw: number, ch: number, widths: number[]): { view: View; s: number; at: Placed } {
-  let s = 1, left = 0, right = 0, top = 0, bottom = 0, topFirst = 0, bottomFirst = 0, sideFirst = 0;
-  for (let k = 0; k < 12; k++) {
-    const fs = 11 * s, lh = fs * 1.25, gap = 8 * s;
-    const [wT, wR, wBR, wBL, wL] = widths.map(w => w * s);
-    topFirst = CY - RADIUS - 7 * s - 0.25 * fs - lh; // the top row's last line just over the top tip
-    bottomFirst = TIP_BOTTOM_Y + 7 * s + 0.8 * fs; // the bottom labels just under their tips
-    top = topFirst - 0.8 * fs;
-    bottom = bottomFirst + lh + 0.25 * fs;
-    sideFirst = TIP_SIDE_Y - lh / 2 + 0.35 * fs; // the two lines centred on the tip
-    left = Math.min(2 * CX - TIP_SIDE_X - gap - wL, 126 - wBL, CX - wT / 2) - 2 * s;
-    right = Math.max(TIP_SIDE_X + gap + wR, 214 + wBR, CX + wT / 2) + 2 * s;
-    s = Math.max((right - left) / cw, (bottom - top) / ch);
-  }
-  const gap = 8 * s;
-  const w = cw * s, h = ch * s;
-  return {
-    view: { x: (left + right) / 2 - w / 2, y: (top + bottom) / 2 - h / 2, w, h },
-    s,
-    at: [
-      { x: CX, y: topFirst, anchor: "middle" },
-      { x: TIP_SIDE_X + gap, y: sideFirst, anchor: "start" },
-      { x: 214, y: bottomFirst, anchor: "start" },
-      { x: 126, y: bottomFirst, anchor: "end" },
-      { x: 2 * CX - TIP_SIDE_X - gap, y: sideFirst, anchor: "end" },
-    ],
-  };
-}
 // Until the labels are measured: about their usual widths, px.
-const GUESS_WIDTHS = [60, 60, 80, 75, 50];
+const GUESS_WIDTHS = [60, 50, 50, 80, 50];
 
 // `compact`: the Dashboard's form, each label its name and real figure only (no points), framed tight.
 function ScoreRadar({ parts, report, earlier, compact = false }: { parts: ScorePart[]; report: SystemReport; earlier: { parts: ScorePart[] } | null; compact?: boolean }) {
   const shares = parts.map(p => Math.min(1, Math.max(0, p.value)));
+  const n = parts.length;
   // The radar stretches with the card, and its text would stretch with it; the text size is set against the
   // radar's width on screen instead, so the names stay 11px on any screen.
   const svgRef = useRef<SVGSVGElement>(null);
@@ -130,13 +130,16 @@ function ScoreRadar({ parts, report, earlier, compact = false }: { parts: ScoreP
   const [widths, setWidths] = useState<number[]>(GUESS_WIDTHS); // each label's width on screen, px (compact only)
   const { cw, ch } = size;
   const lines = compact ? 2 : 3;
-  const fitted = compact && cw && ch ? fitCompact(cw, ch, widths) : null;
-  const view = fitted?.view ?? FULL_VIEW;
-  // One screen pixel in the drawing's units, for the hatching (and, in compact, the lines and dots) below.
+  const fitted = compact && cw && ch ? fitCompact(n, cw, ch, widths) : null;
+  // One screen pixel in the drawing's units, for the text, the hatching and the dots (and, in compact, the lines).
   const px = fitted ? fitted.s : cw ? VIEW_W / cw : 1;
+  // The full radar keeps its width (the radar and room for the side labels); its height is as its labels need.
+  const full = fitted ? null : placeLabels(n, px, lines, widths);
+  const view: View = fitted?.view ?? { x: CX - VIEW_W / 2, y: full!.top - 4 * px, w: VIEW_W, h: full!.bottom - full!.top + 8 * px };
+  const at = fitted?.at ?? full!.at;
   const labelSize = 11 * px;
   const lineH = labelSize * 1.25;
-  // In compact the lines and dots keep their size on screen; the full radar keeps its drawn size.
+  // In compact the lines keep their size on screen; the full radar keeps its drawn size.
   const k = compact ? px : 1;
   const hatchId = `hatch-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   useEffect(() => {
@@ -153,12 +156,12 @@ function ScoreRadar({ parts, report, earlier, compact = false }: { parts: ScoreP
     const svg = svgRef.current;
     if (!compact || !svg || !fitted) return;
     const measured = [...svg.querySelectorAll("text")].map(t => t.getBBox().width / px);
-    if (measured.some((m, i) => Math.abs(m - widths[i]) > 0.5)) setWidths(measured);
+    if (measured.length !== widths.length || measured.some((m, i) => Math.abs(m - widths[i]) > 0.5)) setWidths(measured);
   }, [compact, fitted, widths, px, parts, report]);
   return (
     <svg ref={svgRef} viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`} className={compact ? "absolute inset-0 w-full h-full overflow-visible" : "w-full max-w-[595px] overflow-visible"} role="img" aria-label={parts.map(p => `${SCORE_NAMES[p.key]} ${realValue(p.key, report)}, ${formatNumber(p.points)} of ${formatNumber(p.weight)}`).join("; ")}>
       {/* Only the full-score outline, white inside: no inner rings, no spokes. */}
-      <polygon points={ring([1, 1, 1, 1, 1])} className="stroke-line fill-card" />
+      <polygon points={ring(shares.map(() => 1))} className="stroke-line fill-card" />
       <polygon points={ring(shares)} className="fill-accent-soft" />
       {/* The report compared against, as a faded dashed outline, so a side that grew or shrank shows at a glance. */}
       {/* Its inside hatched as the Active DD area on the Dashboard's chart: thin "/" lines 6px apart, 1px, at the
@@ -180,14 +183,15 @@ function ScoreRadar({ parts, report, earlier, compact = false }: { parts: ScoreP
       {/* The small radar's orange line a step thicker (3px), so its shape reads at a glance on the Dashboard. */}
       <polygon points={ring(shares)} className="fill-none stroke-accent" strokeWidth={(compact ? 3 : 2) * k} strokeLinejoin="round" />
       {shares.map((v, i) => {
-        const [x, y] = spoke(i, v);
-        return <circle key={i} cx={x} cy={y} r={(compact ? 4 : 5) * k} className="fill-card stroke-accent" strokeWidth={2.5 * k} />;
+        const [x, y] = spoke(i, n, v);
+        // The dots the same size on screen in both forms (4px, a 2.5px ring), as on the Dashboard's card.
+        return <circle key={i} cx={x} cy={y} r={4 * px} className="fill-card stroke-accent" strokeWidth={2.5 * px} />;
       })}
       {/* Three lines each: the name, the real figure (bold, the one to read), its points (not in compact). */}
       {parts.map((p, i) => {
-        const { x, y, anchor } = (fitted?.at ?? LABEL_AT)[i];
+        const { x, y, anchor } = at[i];
         return (
-          <text key={p.key} x={x} y={!fitted && i === 0 ? y - (lines - 1) * lineH : y} textAnchor={anchor} fontSize={labelSize} className="cursor-help">
+          <text key={p.key} x={x} y={y} textAnchor={anchor} fontSize={labelSize} className="cursor-help">
             <title>{compact ? `${SCORE_NAMES[p.key]}\n${SCORE_HINTS[p.key]}` : SCORE_HINTS[p.key]}</title>
             <tspan className="fill-ink-muted font-semibold">{(compact ? SHORT_NAMES : SCORE_NAMES)[p.key]}</tspan>
             <tspan x={x} dy={lineH} className="fill-ink font-bold tabular-nums">{realValue(p.key, report)}</tspan>

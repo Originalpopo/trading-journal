@@ -47,6 +47,8 @@ test('the result, halves and the weight of the biggest win', () => {
   close(r.secondHalfR, -0.79);
   close(r.largestWinR, 5);
   close(r.netRWithoutLargest, -8 + 0.05);
+  // From the +5 R high down to -2.95 R at the end.
+  close(r.maxDrawdownR, 5 + 2.95);
   // Six losses in a row on day 2, the break-even not ending the run; the two on day 1 come first.
   assert.equal(r.maxLossStreak, 8);
   assert.equal(r.firstTime, '2026-03-02 09:10:00');
@@ -105,19 +107,19 @@ test('the score out of 10 weighs five checks', () => {
   const { total, parts } = systemScore(r);
   const pts = Object.fromEntries(parts.map(p => [p.key, p.points]));
   close(pts.expectancy, 0);
-  close(pts.profitFactor, 0);
+  close(pts.avgLoss, 1.5); // every loss -1 R
+  close(pts.maxDrawdown, 0); // net below 0
   close(pts.consistency, 1);
-  close(pts.biggestWin, 0);
   close(pts.discipline, 1.5 * 0.9);
-  close(total, 1 + 1.35);
+  close(total, 1.5 + 1 + 1.35);
   assert.equal(parts.reduce((a, p) => a + p.weight, 0), 10);
 
   // The first five alone: +1 R net from a 5 R win, 0.2 R per trade, PF 5 / 4, both halves (2 and 3 trades) …
   const five = systemReview(trades, 5, targetDays, 5)!;
   const p5 = Object.fromEntries(systemScore(five).parts.map(p => [p.key, p.points]));
   close(p5.expectancy, 3.5 * (0.2 / 0.5));
-  close(p5.profitFactor, 1.5 * 0.25);
-  close(p5.biggestWin, 1.5 * (1 / 5));
+  // +1 R net after a 4 R fall from the +5 R high: recovery 0.25 of the 3 that scores full.
+  close(p5.maxDrawdown, 1.5 * 0.25 / 3);
   close(p5.discipline, 1.5);
 });
 

@@ -71,6 +71,8 @@ export interface SystemReport {
   netRWithoutLargest: number;
   // 4. The longest run of losses
   maxLossStreak: number; // trades; a break-even does not end it
+  // 4b. The deepest fall in R from a high, counting from 0 at the block's start
+  maxDrawdownR: number; // 0 or above
   // 5. Time of day, by entry time (Bangkok clock)
   blocks: TimeBlock[];
   hours: RGroup[]; // 24, by the hour
@@ -118,6 +120,13 @@ export function systemReview(ordered: ReviewTrade[], n: number, targetDays: Map<
   const netR = trades.reduce((a, t) => a + rOf(t), 0);
   const half = Math.floor(trades.length / 2);
   const largestWinR = winRs.length ? Math.max(...winRs) : 0;
+  // The running R total from 0 at the block's first trade; its deepest fall below an earlier high.
+  let runR = 0, peakR = 0, maxDrawdownR = 0;
+  for (const t of trades) {
+    runR += rOf(t);
+    peakR = Math.max(peakR, runR);
+    maxDrawdownR = Math.max(maxDrawdownR, peakR - runR);
+  }
 
   // Time of day by entry time, as the Hour of Day chart.
   const byHour: number[][] = Array.from({ length: 24 }, () => []);
@@ -176,6 +185,7 @@ export function systemReview(ordered: ReviewTrade[], n: number, targetDays: Map<
     largestWinR,
     netRWithoutLargest: netR - largestWinR,
     maxLossStreak: s.maxConsLossCount,
+    maxDrawdownR,
     blocks,
     hours,
     afterTarget,
@@ -188,16 +198,19 @@ export function systemReview(ordered: ReviewTrade[], n: number, targetDays: Map<
 export const nextPhase = (count: number): number => reviewBlocks(count + 1).at(-1)!.end;
 
 // The system's score out of 10, from the five checks that can be scored; the losing run, time of day and
-// after-target checks guide how to trade rather than say how good the system is, so they are left out.
+// after-target checks guide how to trade rather than say how good the system is, so they are left out. Profit
+// factor (the same thing as expectancy, said another way) and the weight of the biggest win (which a system of few,
+// big wins always scores low on) were dropped on 2026-12-10; both figures stay in the report.
 // Each part scores 0 to 1 and is weighted:
 //   Expectancy      35%  R per trade: 0 R or less scores 0, 0.5 R or more scores 1, straight line between.
-//   Profit factor   15%  1 or less scores 0, 2 or more scores 1, straight line between.
+//   Avg loss        15%  the average loss in R: -1 R or smaller scores 1, -1.5 R or bigger scores 0, straight
+//                        line between; no losses scores 1. Whether stops are kept at 1 R.
+//   Max DD          15%  net R / the deepest fall in R (recovery factor): 0 or less scores 0, 3 or more scores 1,
+//                        straight line between; a net above 0 with no fall scores 1.
 //   Consistency     20%  both halves above 0 scores 1, one of them 0.5, neither 0.
-//   Biggest win     15%  how much of the biggest win the rest of the trades keep: net R / biggest win R,
-//                        so 1 when the result stays at or above 0 without it, and 0 when the net is not above 0.
 //   Discipline      15%  the share of the report's trades on plan.
 export interface ScorePart {
-  key: 'expectancy' | 'profitFactor' | 'consistency' | 'biggestWin' | 'discipline';
+  key: 'expectancy' | 'avgLoss' | 'maxDrawdown' | 'consistency' | 'discipline';
   weight: number; // out of 10
   value: number; // 0..1
   points: number; // weight × value
@@ -209,9 +222,9 @@ export function systemScore(rep: SystemReport): { total: number; parts: ScorePar
   const halvesUp = (rep.firstHalfR > 0 ? 1 : 0) + (rep.secondHalfR > 0 ? 1 : 0);
   const raw: [ScorePart['key'], number, number][] = [
     ['expectancy', 3.5, clamp01(rep.expectancyR / 0.5)],
-    ['profitFactor', 1.5, clamp01(rep.profitFactor - 1)],
+    ['avgLoss', 1.5, rep.losses > 0 ? clamp01((rep.avgLossR + 1.5) / 0.5) : 1],
+    ['maxDrawdown', 1.5, rep.netR <= 0 ? 0 : rep.maxDrawdownR > 0 ? clamp01(rep.netR / rep.maxDrawdownR / 3) : 1],
     ['consistency', 2, halvesUp / 2],
-    ['biggestWin', 1.5, rep.netR > 0 && rep.largestWinR > 0 ? clamp01(rep.netR / rep.largestWinR) : rep.netR > 0 ? 1 : 0],
     ['discipline', 1.5, rep.onPlan.count + rep.offPlan.count > 0 ? rep.onPlan.count / (rep.onPlan.count + rep.offPlan.count) : 0],
   ];
   const parts = raw.map(([key, weight, value]) => ({ key, weight, value, points: weight * value }));
