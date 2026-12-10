@@ -52,6 +52,7 @@ export interface DayTarget {
   target: number; // dollars, to the cent; 0 when the start balance is not positive
   pnl: number; // the day's closed trades
   lowPnl: number; // the lowest the day's running total went, trade by trade, since it was last above 0 (else 0)
+  deepPnl?: number; // the lowest the day's running total went at all, trade by trade (else 0); kept after it climbs back
   hitAt?: string; // close time of the trade that took the day to its target
   afterCount: number; // trades entered after the target was reached
   afterPnl: number;
@@ -110,12 +111,14 @@ export function dailyTargets(trades: TargetTrade[], funding: TargetFunding[], pc
     const dayTrades = [...byDay.get(day)!].sort((a, b) => msOf(a.time) - msOf(b.time));
     let runCents = 0;
     let lowCents = 0;
+    let deepCents = 0;
     let hitAtMs = NaN;
     let hitAt: string | undefined;
     for (const t of dayTrades) {
       runCents += toCents(t.profit);
       // Back above 0 makes up for the dip before it, so a later dip is measured on its own.
       lowCents = runCents > 0 ? 0 : Math.min(lowCents, runCents);
+      deepCents = Math.min(deepCents, runCents);
       if (targetCents > 0 && Number.isNaN(hitAtMs) && runCents >= targetCents) {
         hitAtMs = msOf(t.time);
         hitAt = t.time;
@@ -140,6 +143,7 @@ export function dailyTargets(trades: TargetTrade[], funding: TargetFunding[], pc
       target: fromCents(targetCents),
       pnl: fromCents(runCents),
       lowPnl: fromCents(lowCents),
+      deepPnl: fromCents(deepCents),
       hitAt,
       afterCount,
       afterPnl: fromCents(afterCents),
@@ -186,6 +190,7 @@ export interface WeekdayTarget {
   state: WeekdayState;
   target?: number;
   pnl?: number;
+  deepPnl?: number; // the lowest the day went (see DayTarget)
 }
 
 export function weekdayTargets(days: Map<string, DayTarget>, today: string, week = weekKeyOfDay(today)): WeekdayTarget[] {
@@ -197,7 +202,7 @@ export function weekdayTargets(days: Map<string, DayTarget>, today: string, week
         : date > today ? 'upcoming'
         : date === today ? 'today'
         : day ? 'missed' : 'noTrades';
-      return day && date <= today ? { date, state, target: day.target, pnl: day.pnl } : { date, state };
+      return day && date <= today ? { date, state, target: day.target, pnl: day.pnl, deepPnl: day.deepPnl } : { date, state };
     });
 }
 

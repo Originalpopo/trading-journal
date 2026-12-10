@@ -57,11 +57,11 @@ export default function RiskPerTrade() {
   return (
     <div className="flex-1 px-5 py-4 md:px-6 flex flex-col gap-2 text-center lg:text-left border-line border-b lg:border-b-0 lg:border-l">
       {/* No card: a line on its left parts it from today's target from lg up. Below lg it drops under today's target,
-          centred, with a line under it parting it from the chart. The dollars on top, the title with its % under them,
+          centred, with a line under it parting it from the chart. The dollars on top, the title with its % right under them,
           then the ↑ row; what it was set from is in the tooltip. */}
       <p className="text-figure font-black text-ink tabular-nums leading-none">{usd(step.riskNow)}</p>
       <h3
-        className="mt-auto text-small font-black uppercase tracking-[0.2em] flex items-center justify-center lg:justify-start gap-2 whitespace-nowrap text-ink"
+        className="text-small font-black uppercase tracking-[0.2em] flex items-center justify-center lg:justify-start gap-2 whitespace-nowrap text-ink"
         title={isSet ? `${pctText(pctSet)} of ${usd(step.anchorBalance)}, set ${dateText(prefs.riskAnchor!.at)}` : `${pctText(pct)} of the balance now (% in Settings)`}
       >
         Risk per Trade

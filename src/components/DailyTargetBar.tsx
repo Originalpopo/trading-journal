@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { Target, CalendarRange, Check, X, ChevronLeft, ChevronRight } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Check, X, ChevronLeft, ChevronRight } from "lucide-react";
 import { useJournalStore } from "@/store/useJournalStore";
 import { useDailyTargets } from "./useDailyTargets";
 import { weekdayTargets, weekTotals, type WeekdayState, type WeekdayTarget } from "@/lib/dailyTarget";
@@ -90,45 +90,148 @@ Target reached: ${Math.round(((pnl ?? 0) / target) * 100)}%`
 Target: ${usd(target)}`;
 };
 
+// Today's circle, bigger than the other days': a ring that fills clockwise from the top by the day's P&L as a share
+// of its target (orange, whole once reached), or, while the day is below 0, anticlockwise by the loss as a share of
+// the target (red), on a thick grey track (inside it a thin grey line for how deep the day went, once back above 0),
+// with that share as a % inside (privacy mode too: no amounts). It fills
+// in once on opening. It stands in for the day's own bar, which the Dashboard no longer shows.
+// Its size: 80px where the row has room, smaller on a narrow screen (see todaySizeFor).
+const TODAY_SIZE = 80; // px, the most
+function TodayRing({ target, pnl, deepPnl, size }: { target?: number; pnl?: number; deepPnl?: number; size: number }) {
+  const [isShown, setIsShown] = useState(false);
+  useEffect(() => {
+    const id = requestAnimationFrame(() => setIsShown(true));
+    return () => cancelAnimationFrame(id);
+  }, []);
+  const value = pnl ?? 0;
+  const share = target && target > 0 ? Math.max(-1, Math.min(1, value / target)) : 0;
+  const c = size / 2, stroke = size >= 70 ? 10 : 8, r = c - stroke / 2 - 0.5, length = 2 * Math.PI * r;
+  // How deep the day went below 0, as a share of the target (up to a whole one), once it is back above 0: a thin grey
+  // line just inside the ring, anticlockwise from the top as a loss is. None while the day is at 0 or below, when
+  // the ring itself shows the loss.
+  const deep = target && target > 0 && value > 0 ? Math.min(1, Math.max(0, -(deepPnl ?? 0) / target)) : 0;
+  const innerStroke = size >= 70 ? 3 : 2, innerR = r - stroke / 2 - 2 - innerStroke / 2, innerLength = 2 * Math.PI * innerR;
+  const lossTurn = `rotate(-90 ${c} ${c}) scale(1 -1) translate(0 -${size})`; // from the top, anticlockwise
+  const tone = value > 0 ? "text-accent" : value < 0 ? "text-loss" : "text-ink";
+  const percent = target ? String(Math.round((value / target) * 100)) : "0"; // the figure; its % sign is drawn smaller
+  // The figure (with its % sign, smaller, to leave the figure more room) never touches a line: it shrinks to fit the room inside the innermost line there is (the grey one when
+  // it shows, else the ring), measured across at the text's top and bottom edges, 3px clear of it on each side.
+  const textRef = useRef<HTMLSpanElement>(null);
+  const [textScale, setTextScale] = useState(1);
+  const roomR = deep > 0 ? innerR - innerStroke / 2 : r - stroke / 2;
+  useLayoutEffect(() => {
+    const el = textRef.current;
+    if (!el) return;
+    const w = el.offsetWidth, h = el.offsetHeight;
+    const room = 2 * Math.sqrt(Math.max(0, roomR * roomR - (h / 2) ** 2)) - 6;
+    setTextScale(w > 0 ? Math.min(1, room / w) : 1);
+  }, [percent, roomR, size]);
+  return (
+    <>
+      <svg viewBox={`0 0 ${size} ${size}`} className="absolute inset-0 w-full h-full" aria-hidden="true">
+        <circle cx={c} cy={c} r={r} fill="none" className="stroke-line" strokeWidth={stroke} />
+        {share !== 0 && (
+          <circle
+            cx={c} cy={c} r={r} fill="none" strokeWidth={stroke} strokeLinecap="round"
+            className={`${share > 0 ? "stroke-accent" : "stroke-loss"} transition-[stroke-dashoffset] duration-1000 ease-out motion-reduce:transition-none`}
+            strokeDasharray={length}
+            strokeDashoffset={isShown ? length * (1 - Math.abs(share)) : length}
+            // From the top: clockwise for a gain; mirrored, anticlockwise, for a loss.
+            transform={share > 0 ? `rotate(-90 ${c} ${c})` : lossTurn}
+          />
+        )}
+        {deep > 0 && (
+          <circle
+            cx={c} cy={c} r={innerR} fill="none" strokeWidth={innerStroke} strokeLinecap="round"
+            className="stroke-ink-disabled transition-[stroke-dashoffset] duration-1000 ease-out motion-reduce:transition-none"
+            strokeDasharray={innerLength}
+            strokeDashoffset={isShown ? innerLength * (1 - deep) : innerLength}
+            transform={lossTurn}
+          />
+        )}
+      </svg>
+      <span ref={textRef} className={`relative ${size >= 70 ? "text-title" : "text-small"} font-black tabular-nums leading-none ${tone}`} style={textScale < 1 ? { transform: `scale(${textScale})` } : undefined}>
+        {percent}<span className={`${size >= 70 ? "text-caption" : "text-label"} font-black`}>%</span>
+      </span>
+    </>
+  );
+}
+
+// Today's circle as big as leaves at least 12px of line on each side between it and its neighbours, at most 80px
+// and at least 48px: the circles' centres are `(width - 24) / (days - 1)` apart (24: half a small circle at each end).
+const todaySizeFor = (width: number, days: number) =>
+  width > 0 ? Math.round(Math.max(48, Math.min(TODAY_SIZE, 2 * ((width - 24) / Math.max(1, days - 1) - 12 - 8 - 12)))) : TODAY_SIZE;
+
 const weekdayName = (date: string) => new Date(`${date}T00:00:00`).toLocaleDateString("en-US", { weekday: "short" });
 
-// One circle per trading day of the week (Monday to Friday, plus a weekend day that was traded): orange with a tick once the day reached its target, an empty orange ring for
-// today still going, an orange ring with a cross for a day traded that ended short (red when it also ended
-// below zero), an empty grey dashed ring
+// One circle per trading day of the week (Monday to Friday, plus a weekend day that was traded): orange with a tick once the day reached its target, a ring filling up
+// by its P&L, bigger, for today (TodayRing), an orange ring with an orange tick for a day traded that ended short of it but not below
+// zero, a red ring with a cross for one that ended below zero, an empty grey dashed ring
 // for a day with no trade at all, and an empty grey ring for days to come.
 // Pointing at a circle shows its date and, for a day with a target, that target (its % while in privacy mode).
-function WeekSteps({ steps, isPrivacyMode }: { steps: WeekdayTarget[]; isPrivacyMode: boolean }) {
+function WeekSteps({ steps, today, todaySize, isPrivacyMode }: { steps: WeekdayTarget[]; today: string; todaySize: number; isPrivacyMode: boolean }) {
   const circle: Record<WeekdayState, string> = {
     hit: "bg-accent text-white",
-    today: "border-2 border-accent bg-card",
-    missed: "border-2 border-accent bg-card text-accent",
+    today: "", // today is drawn by TodayRing
+    missed: "border-2 border-accent text-accent",
     noTrades: "border-2 border-dashed border-ink-disabled bg-surface",
     upcoming: "border-2 border-line",
   };
+  const SMALL = 24; // px, the other days' circles
+  const sizeOf = (date: string) => (date === today ? todaySize : SMALL);
+  const n = steps.length;
+  // The circles' centres are spaced evenly, whatever their size, so today's bigger circle sits halfway between
+  // its neighbours: the first circle's left edge and the last one's right edge at the row's ends, the centres
+  // evenly between. Each line runs between two circles, 4px clear of both.
+  const padL = sizeOf(steps[0]?.date ?? "") / 2, padR = sizeOf(steps[n - 1]?.date ?? "") / 2;
+  const at = (i: number) => (n > 1 ? (i / (n - 1)) * 100 : 50); // % along the row of centres
   return (
-    <div className="flex items-center pb-4">
-      {steps.map(({ date, state, target, pnl }, i) => {
-        const isLoss = state === "missed" && (pnl ?? 0) < 0;
-        return (
-        <div key={date} className={`flex items-center ${i > 0 ? "flex-1" : ""}`}>
-          {/* The line into a day is orange once that day has come. */}
-          {i > 0 && <div className={`flex-1 h-0.5 mx-1 rounded-full ${state === "upcoming" ? "bg-line" : "bg-accent"}`} />}
-          <div className={`relative w-6 h-6 shrink-0 rounded-full flex items-center justify-center ${isLoss ? "border-2 border-loss bg-card text-loss" : circle[state]}`} title={dayTitle(date, target, pnl, isPrivacyMode)}>
-            {state === "hit" && <Check className="w-3.5 h-3.5" strokeWidth={3} />}
-            {state === "missed" && <X className="w-3 h-3" strokeWidth={3} />}
-            <span className={`absolute top-full mt-1 left-1/2 -translate-x-1/2 text-label font-bold ${state === "today" ? "text-accent" : "text-ink-faint"}`}>
-              {weekdayName(date)}
-            </span>
-          </div>
-        </div>
-        );
-      })}
+    // As tall as today's circle in any week, so the row (and the Risk per trade box beside it) keeps its height
+    // when stepping to last week, which has no today (+ 16: under the circles, for the day names).
+    <div className="relative" style={{ height: todaySize + 16 }}>
+      <div className="absolute inset-y-0" style={{ left: padL, right: padR }}>
+        {steps.map(({ date, state }, i) => {
+          if (i === 0) return null;
+          const from = sizeOf(steps[i - 1].date) / 2 + 4, to = sizeOf(date) / 2 + 4;
+          return (
+            // The line into a day is orange once that day has come.
+            <div
+              key={`line-${date}`}
+              className={`absolute h-0.5 -translate-y-1/2 rounded-full ${state === "upcoming" ? "bg-line" : "bg-accent"}`}
+              style={{ top: todaySize / 2, left: `calc(${at(i - 1)}% + ${from}px)`, width: `calc(${at(i) - at(i - 1)}% - ${from + to}px)` }}
+            />
+          );
+        })}
+        {steps.map(({ date, state, target, pnl, deepPnl }, i) => {
+          const isLoss = state === "missed" && (pnl ?? 0) < 0;
+          const isToday = date === today;
+          const size = sizeOf(date);
+          return (
+            <div
+              key={date}
+              className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-full flex items-center justify-center ${isToday ? "" : isLoss ? "border-2 border-loss text-loss" : circle[state]}`}
+              style={{ left: `${at(i)}%`, top: todaySize / 2, width: size, height: size }}
+              title={dayTitle(date, target, pnl, isPrivacyMode)}
+            >
+              {isToday && <TodayRing target={target} pnl={pnl} deepPnl={deepPnl} size={size} />}
+              {!isToday && state === "hit" && <Check className="w-3.5 h-3.5" strokeWidth={3} />}
+              {/* A day short of its target: an orange tick in an orange ring while it ended at 0 or above (a good day,
+                  only not a full one), a red cross in a red ring when it ended below 0. */}
+              {state === "missed" && (isLoss ? <X className="w-3 h-3" strokeWidth={3} /> : <Check className="w-3.5 h-3.5" strokeWidth={3} />)}
+              <span className={`absolute top-full mt-1 left-1/2 -translate-x-1/2 text-label font-bold ${isToday ? "text-accent" : "text-ink-faint"}`}>
+                {weekdayName(date)}
+              </span>
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }
 
-// Today's progress to the daily target, as a bar that fills up, with which days of this week reached
-// theirs under it. Hidden while the target is off or the account has no balance to take a share of.
+// Today's and the week's P&L against their targets on one line, and under it which days of the week reached their
+// target, today's circle bigger with its progress (TodayRing). No title. Hidden while the target is off or the account has no
+// balance to take a share of.
 export default function DailyTargetBar() {
   const isPrivacyMode = useJournalStore(state => state.isPrivacyMode);
   const { days, pct, today } = useDailyTargets();
@@ -140,24 +243,22 @@ export default function DailyTargetBar() {
     return weekdayTargets(days, today, dayKey(sunday));
   }, [days, today, isLastWeek]);
   const day = days.get(today);
-  const hasBar = !!day && day.target > 0;
-
-  // The bar starts empty and fills up to today's share once it is on screen, alongside the charts' own
-  // opening animation.
-  const [isFilled, setIsFilled] = useState(false);
+  // The circles' row width on screen, for today's circle's size (the same in either week, so the row keeps its height).
+  const [stepsBox, setStepsBox] = useState<HTMLDivElement | null>(null);
+  const [rowWidth, setRowWidth] = useState(0);
   useEffect(() => {
-    if (!hasBar || isFilled) return;
-    const frame = requestAnimationFrame(() => setIsFilled(true));
-    return () => cancelAnimationFrame(frame);
-  }, [hasBar, isFilled]);
+    if (!stepsBox) return;
+    const fit = () => setRowWidth(stepsBox.clientWidth);
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(stepsBox);
+    return () => observer.disconnect();
+  }, [stepsBox]);
+  const todaySize = todaySizeFor(rowWidth, week.length);
 
-  if (!day || !hasBar) return null;
+  if (!day || !(day.target > 0)) return null;
 
   const isHit = !!day.hitAt;
-  // Below 0 on a losing day, down to -1 (a loss as large as the target); the figures show the full amount.
-  const share = Math.max(-1, Math.min(1, day.pnl / day.target));
-  // How deep the day went below 0, held until it is above 0 again (also within -1).
-  const depth = day.pnl > 0 ? 0 : Math.min(1, Math.max(-share, -day.lowPnl / day.target));
   const percentText = `${Math.round((day.pnl / day.target) * 100)}%`;
 
   // The week's P&L against the sum of its days' targets up to today. Days with no trade at all have no
@@ -166,9 +267,6 @@ export default function DailyTargetBar() {
   const isWeekHit = weekSum.target > 0 && weekSum.pnl >= weekSum.target;
   const weekPercentText = weekSum.target > 0 ? `${Math.round((weekSum.pnl / weekSum.target) * 100)}%` : "0%";
 
-  // Title, bar and figures share their widths between the two lines, so the two bars line up on a computer.
-  const titleClass = "order-1 md:w-44 text-small font-black uppercase tracking-[0.2em] flex items-center gap-2 whitespace-nowrap";
-  const figuresClass = "order-2 md:order-3 ml-auto md:ml-0 md:min-w-28 text-right text-small font-black tabular-nums whitespace-nowrap";
   const figures = (pnl: number, target: number, hit: boolean, percent: string) =>
     isPrivacyMode ? (
       <span className={hit ? "text-accent" : pnl < 0 ? "text-loss" : "text-ink"}>{percent}</span>
@@ -178,42 +276,28 @@ export default function DailyTargetBar() {
         <span className="text-ink-faint"> / {usd(target)}</span>
       </>
     );
+  // Today's line, then the week's (the week shown), each named.
+  const rows = [
+    { label: "Today", content: figures(day.pnl, day.target, isHit, percentText) },
+    { label: isLastWeek ? "Last week" : "Week", content: weekSum.days === 0 ? <span className="text-ink-faint">No trades</span> : figures(weekSum.pnl, weekSum.target, isWeekHit, weekPercentText) },
+  ];
 
   return (
     <div className="flex-1 px-5 py-4 md:px-6" title={`Target: ${pct}% of the balance the day started with${isPrivacyMode ? "" : ` (${usd(day.startBalance)})`}`}>
-      {/* One line on a computer: title, bar, figures. On a phone the bar takes a line of its own. */}
-      <div className="flex flex-wrap md:flex-nowrap items-center gap-x-5 gap-y-2.5">
-        {/* The title turns orange once the target is reached. */}
-        <h3 className={`${titleClass} ${isHit ? "text-accent" : "text-ink"}`}>
-          <Target className={`w-4 h-4 ${isHit ? "text-accent" : "text-ink-faint"}`} />
-          Today&apos;s target
-        </h3>
-        <span className={figuresClass}>{figures(day.pnl, day.target, isHit, percentText)}</span>
-        <div className="order-3 md:order-2 w-full md:w-auto md:flex-1">
-          <SegmentBar share={share} depth={depth} isShown={isFilled} isHit={isHit} />
-        </div>
+      {/* Today's and the week's figures at either end of a line, the circles under them, with the arrows that step
+          between this week and last week at the ends of the circles' line, centred on them. */}
+      <div className="flex justify-between gap-x-4">
+        {rows.map(({ label, content }) => (
+          <p key={label} className="flex items-baseline gap-2 whitespace-nowrap">
+            <span className="text-caption font-bold text-ink-faint">{label}</span>
+            <span className="text-small font-black tabular-nums">{content}</span>
+          </p>
+        ))}
       </div>
-
-
-      {/* Which days of the week reached their target, always under the day's line. The arrows step between
-          this week and last week. On a computer they sit in the gaps beside the circles, so the circles keep
-          the day bar's width; on a phone they sit at the ends of the circles' own line. */}
-      <div className="mt-6 flex flex-wrap md:flex-nowrap items-center gap-x-5 gap-y-2.5">
-        <h3 className={`${titleClass} ${isWeekHit ? "text-accent" : "text-ink"}`}>
-          <CalendarRange className={`w-4 h-4 ${isWeekHit ? "text-accent" : "text-ink-faint"}`} />
-          {isLastWeek ? "Last week" : "This week"}
-        </h3>
-        <span className={figuresClass}>
-          {weekSum.days === 0 ? (
-            <span className="text-ink-faint">No trades</span>
-          ) : (
-            figures(weekSum.pnl, weekSum.target, isWeekHit, weekPercentText)
-          )}
-        </span>
-        <div className="order-3 md:order-2 w-full md:w-auto md:flex-1 flex items-start gap-1.5 md:block md:relative">
+      <div className="mt-3 flex items-start gap-1.5">
           {([
-            { label: "Show last week", Icon: ChevronLeft, isEnabled: !isLastWeek, side: "md:right-full", go: true },
-            { label: "Show this week", Icon: ChevronRight, isEnabled: isLastWeek, side: "md:left-full md:order-none order-last", go: false },
+            { label: "Show last week", Icon: ChevronLeft, isEnabled: !isLastWeek, side: "", go: true },
+            { label: "Show this week", Icon: ChevronRight, isEnabled: isLastWeek, side: "order-last", go: false },
           ] as const).map(({ label, Icon, isEnabled, side, go }) => (
             <button
               key={label}
@@ -221,17 +305,17 @@ export default function DailyTargetBar() {
               aria-label={label}
               disabled={!isEnabled}
               onClick={() => setIsLastWeek(go)}
-              className={`${side} md:absolute md:top-0 h-6 w-5 shrink-0 flex items-center justify-center rounded-tag transition-colors ${
+              style={{ marginTop: todaySize / 2 - 12 }}
+              className={`${side} h-6 w-5 shrink-0 flex items-center justify-center rounded-tag transition-colors ${
                 isEnabled ? "text-ink-faint hover:text-ink hover:bg-surface-2" : "text-ink-disabled cursor-default"
               }`}
             >
               <Icon className="w-4 h-4" strokeWidth={2.5} />
             </button>
           ))}
-          <div className="flex-1">
-            <WeekSteps steps={week} isPrivacyMode={isPrivacyMode} />
+          <div ref={setStepsBox} className="flex-1 min-w-0">
+            <WeekSteps steps={week} today={today} todaySize={todaySize} isPrivacyMode={isPrivacyMode} />
           </div>
-        </div>
       </div>
     </div>
   );

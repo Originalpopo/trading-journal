@@ -197,6 +197,12 @@ test('the lowest the day went starts again once the day is back above 0', () => 
   const d = dailyTargets(trades, funding, 0.25, 0).get('2026-10-02')!;
   assert.equal(d.pnl, -2.25);
   assert.equal(d.lowPnl, -3.25);
+  // The whole day's lowest stays, though the day climbed back above 0 after it.
+  assert.equal(d.deepPnl, -12.25);
+});
+
+test('the whole day lowest is 0 for a day that never went below 0', () => {
+  assert.equal(dailyTargets([{ time: '2026-10-02T09:00:00', profit: 3 }], funding, 0.25, 0).get('2026-10-02')!.deepPnl, 0);
 });
 
 test('week totals add P&L and targets of days with a target, up to today, to the cent', () => {
