@@ -37,7 +37,7 @@ const SCORE_HINTS: Record<ScorePart["key"], string> = {
   expectancy: "กำไรเฉลี่ยต่อเทรด เป็น R\n0 R หรือต่ำกว่า ได้ 0 · 0.5 R ขึ้นไป ได้เต็ม 3.5",
   avgLoss: "ขาดทุนเฉลี่ยของไม้ที่แพ้ เป็น R: คุม SL ไว้ที่ 1 R ได้แค่ไหน\n−1 R หรือน้อยกว่า ได้เต็ม 1.5 · −1.5 R หรือมากกว่า ได้ 0 · ไม่มีไม้แพ้ ได้เต็ม",
   maxDrawdown: "ทุนลดลงจากจุดสูงสุดลึกที่สุดกี่ R ในช่วงนี้\nคะแนนคิดจาก R รวม ÷ DD นี้: 3 เท่าขึ้นไป ได้เต็ม 1.5 · R รวมไม่กำไร ได้ 0",
-  consistency: "R เฉลี่ยต่อเทรด ครึ่งแรก / ครึ่งหลังของช่วงนี้\nกำไรทั้งสองครึ่ง ได้เต็ม 2 · ครึ่งเดียว ได้ 1 · ไม่มีครึ่งไหนกำไร ได้ 0",
+  consistency: "R เฉลี่ยต่อเทรด ครึ่งแรก / ครึ่งหลังของช่วงนี้\nแต่ละครึ่ง: 0 R หรือต่ำกว่า ได้ 0 · 0.5 R ขึ้นไป ได้เต็ม · สองครึ่งเฉลี่ยกัน เต็ม 2",
   discipline: "สัดส่วนเทรดที่ทำตามแผน (On Plan)\n100% ได้เต็ม 1.5",
 };
 
@@ -95,12 +95,12 @@ function placeLabels(n: number, s: number, lines: number, widths: number[]): { a
 // names (SHORT_NAMES). The frame it gives sets `s` again, so it is worked out a few times over.
 function fitCompact(n: number, cw: number, ch: number, widths: number[]): { view: View; s: number; at: Placed } {
   let s = 1;
-  let placed = placeLabels(n, s, 2, widths);
+  let placed = placeLabels(n, s, 1, widths);
   for (let k = 0; k < 12; k++) {
-    placed = placeLabels(n, s, 2, widths);
+    placed = placeLabels(n, s, 1, widths);
     s = Math.max((placed.right - placed.left) / cw, (placed.bottom - placed.top) / ch);
   }
-  placed = placeLabels(n, s, 2, widths);
+  placed = placeLabels(n, s, 1, widths);
   const w = cw * s, h = ch * s;
   return {
     view: { x: (placed.left + placed.right) / 2 - w / 2, y: (placed.top + placed.bottom) / 2 - h / 2, w, h },
@@ -119,7 +119,7 @@ const SHORT_NAMES: Record<ScorePart["key"], string> = {
 // Until the labels are measured: about their usual widths, px.
 const GUESS_WIDTHS = [60, 50, 50, 80, 50];
 
-// `compact`: the Dashboard's form, each label its name and real figure only (no points), framed tight.
+// `compact`: the Dashboard's form, each label its name only (no figure, no points), framed tight.
 function ScoreRadar({ parts, report, earlier, compact = false }: { parts: ScorePart[]; report: SystemReport; earlier: { parts: ScorePart[] } | null; compact?: boolean }) {
   const shares = parts.map(p => Math.min(1, Math.max(0, p.value)));
   const n = parts.length;
@@ -129,7 +129,7 @@ function ScoreRadar({ parts, report, earlier, compact = false }: { parts: ScoreP
   const [size, setSize] = useState({ cw: 0, ch: 0 }); // the drawing's size on screen, px
   const [widths, setWidths] = useState<number[]>(GUESS_WIDTHS); // each label's width on screen, px (compact only)
   const { cw, ch } = size;
-  const lines = compact ? 2 : 3;
+  const lines = compact ? 1 : 3;
   const fitted = compact && cw && ch ? fitCompact(n, cw, ch, widths) : null;
   // One screen pixel in the drawing's units, for the text, the hatching and the dots (and, in compact, the lines).
   const px = fitted ? fitted.s : cw ? VIEW_W / cw : 1;
@@ -187,14 +187,16 @@ function ScoreRadar({ parts, report, earlier, compact = false }: { parts: ScoreP
         // The dots the same size on screen in both forms (4px, a 2.5px ring), as on the Dashboard's card.
         return <circle key={i} cx={x} cy={y} r={4 * px} className="fill-card stroke-accent" strokeWidth={2.5 * px} />;
       })}
-      {/* Three lines each: the name, the real figure (bold, the one to read), its points (not in compact). */}
+      {/* Three lines each: the name, the real figure (bold, the one to read), its points. The Dashboard's small
+          radar (compact) shows the names only, to be read for its shape (2026-12-13); the figure shows on pointing
+          at a name, and the whole report is a tap away. */}
       {parts.map((p, i) => {
         const { x, y, anchor } = at[i];
         return (
           <text key={p.key} x={x} y={y} textAnchor={anchor} fontSize={labelSize} className="cursor-help">
-            <title>{compact ? `${SCORE_NAMES[p.key]}\n${SCORE_HINTS[p.key]}` : SCORE_HINTS[p.key]}</title>
+            <title>{compact ? `${SCORE_NAMES[p.key]}: ${realValue(p.key, report)}\n${SCORE_HINTS[p.key]}` : SCORE_HINTS[p.key]}</title>
             <tspan className="fill-ink-muted font-semibold">{(compact ? SHORT_NAMES : SCORE_NAMES)[p.key]}</tspan>
-            <tspan x={x} dy={lineH} className="fill-ink font-bold tabular-nums">{realValue(p.key, report)}</tspan>
+            {!compact && <tspan x={x} dy={lineH} className="fill-ink font-bold tabular-nums">{realValue(p.key, report)}</tspan>}
             {!compact && <tspan x={x} dy={lineH} className="fill-ink-faint tabular-nums">{formatNumber(p.points)} / {formatNumber(p.weight)}</tspan>}
           </text>
         );

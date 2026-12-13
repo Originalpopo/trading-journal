@@ -207,7 +207,9 @@ export const nextPhase = (count: number): number => reviewBlocks(count + 1).at(-
 //                        line between; no losses scores 1. Whether stops are kept at 1 R.
 //   Max DD          15%  net R / the deepest fall in R (recovery factor): 0 or less scores 0, 3 or more scores 1,
 //                        straight line between; a net above 0 with no fall scores 1.
-//   Consistency     20%  both halves above 0 scores 1, one of them 0.5, neither 0.
+//   Consistency     20%  each half of the report's trades scored as Expectancy is (its R per trade: 0 R or less
+//                        scores 0, 0.5 R or more 1, straight line between), the two averaged. Until 2026-12-13 it
+//                        was only 0, 0.5 or 1 (halves above 0), too coarse to show a half getting better or worse.
 //   Discipline      15%  the share of the report's trades on plan.
 export interface ScorePart {
   key: 'expectancy' | 'avgLoss' | 'maxDrawdown' | 'consistency' | 'discipline';
@@ -219,12 +221,12 @@ export interface ScorePart {
 const clamp01 = (v: number) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : v > 0 ? 1 : 0);
 
 export function systemScore(rep: SystemReport): { total: number; parts: ScorePart[] } {
-  const halvesUp = (rep.firstHalfR > 0 ? 1 : 0) + (rep.secondHalfR > 0 ? 1 : 0);
+  const halves = (clamp01(rep.firstHalfR / 0.5) + clamp01(rep.secondHalfR / 0.5)) / 2;
   const raw: [ScorePart['key'], number, number][] = [
     ['expectancy', 3.5, clamp01(rep.expectancyR / 0.5)],
     ['avgLoss', 1.5, rep.losses > 0 ? clamp01((rep.avgLossR + 1.5) / 0.5) : 1],
     ['maxDrawdown', 1.5, rep.netR <= 0 ? 0 : rep.maxDrawdownR > 0 ? clamp01(rep.netR / rep.maxDrawdownR / 3) : 1],
-    ['consistency', 2, halvesUp / 2],
+    ['consistency', 2, halves],
     ['discipline', 1.5, rep.onPlan.count + rep.offPlan.count > 0 ? rep.onPlan.count / (rep.onPlan.count + rep.offPlan.count) : 0],
   ];
   const parts = raw.map(([key, weight, value]) => ({ key, weight, value, points: weight * value }));

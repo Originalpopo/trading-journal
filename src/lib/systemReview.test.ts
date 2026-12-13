@@ -109,9 +109,10 @@ test('the score out of 10 weighs five checks', () => {
   close(pts.expectancy, 0);
   close(pts.avgLoss, 1.5); // every loss -1 R
   close(pts.maxDrawdown, 0); // net below 0
-  close(pts.consistency, 1);
+  // First half 0.2 R per trade (0.4 of the 0.5 R that scores full), second half below 0: (0.4 + 0) / 2 of 2.
+  close(pts.consistency, 2 * 0.2);
   close(pts.discipline, 1.5 * 0.9);
-  close(total, 1.5 + 1 + 1.35);
+  close(total, 1.5 + 0.4 + 1.35);
   assert.equal(parts.reduce((a, p) => a + p.weight, 0), 10);
 
   // The first five alone: +1 R net from a 5 R win, 0.2 R per trade, PF 5 / 4, both halves (2 and 3 trades) …
@@ -141,4 +142,16 @@ test('on plan in a later block is the share of that block alone', () => {
   const r = systemReview(inReviewOrder(trades), 10, targetDays, 5, 5)!;
   const pts = Object.fromEntries(systemScore(r).parts.map(p => [p.key, p.points]));
   close(pts.discipline, 1.5 * 0.8);
+});
+
+test('consistency: each half scored like expectancy, then averaged', () => {
+  const r = systemReview(trades, 10, targetDays, 5)!;
+  const value = (first: number, second: number) =>
+    systemScore({ ...r, firstHalfR: first, secondHalfR: second }).parts.find(p => p.key === 'consistency')!.value;
+  close(value(0.5, 0.5), 1);
+  close(value(2, 3), 1); // past 0.5 R counts as 0.5 R
+  close(value(-1.32, 1.42), 0.5);
+  close(value(0.1, 0.4), (0.2 + 0.8) / 2);
+  close(value(0.25, -3), 0.25);
+  close(value(0, -1), 0);
 });
