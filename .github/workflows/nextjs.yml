@@ -50,10 +50,12 @@ jobs:
       # A failing test stops the deploy, so a broken money calculation never reaches the live site.
       - name: Run tests
         run: npm test
+      # Webpack, not Turbopack: since 2026-12-13 Google Fonts links carry several query fields, which Turbopack's
+      # next/font loader refuses ("queries have exactly one entry"), so a Turbopack build stops at the fonts.
       - name: Build with Next.js
         env:
           NEXT_PUBLIC_TWELVEDATA_API_KEY: ${{ secrets.TWELVEDATA_API_KEY }}
-        run: ${{ steps.detect-package-manager.outputs.runner }} next build
+        run: ${{ steps.detect-package-manager.outputs.runner }} next build --webpack
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
