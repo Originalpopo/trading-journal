@@ -35,7 +35,7 @@ import { pageContentLeft } from "@/components/pageEdge";
 import { hoverDelayPlugin } from "@/lib/chartTooltip";
 import { themeColor } from '@/lib/themeColors';
 import { cardClass, CardTitle } from "@/components/Card";
-import { StreakBar } from "@/components/PieceBar";
+import PieceBar, { StreakBar } from "@/components/PieceBar";
 import { SystemScoreCard } from "@/components/SystemReview";
 const LAST_DOT_RADIUS = 6;
 // A dot on the Equity line's last point (its number is on the chart's title line): orange, or red while the equity
@@ -740,27 +740,46 @@ export default function Dashboard() {
 
         <div className={cardClass("flex flex-col h-full")}>
           <CardTitle className="mb-4">Reward to Risk</CardTitle>
-          <div className="flex-1 flex flex-col space-y-4 pt-2">
-            <div className="flex justify-between items-center">
-              <span className="text-caption font-bold text-ink-faint">Avg TP RR</span>
-              <span className="text-small font-black text-accent">{formatNumber(data.avgTPRR)} R</span>
+          <div className="flex-1 flex flex-col pt-2">
+            {/* The average SL and TP in R as big figures, the max small under each, and a thin bar of the two
+                averages' shares, so the gap between them is seen at a glance. */}
+            <div className="flex justify-between">
+              <div className="flex flex-col items-start">
+                <span className="text-label font-bold text-ink-faint uppercase tracking-widest">Avg SL</span>
+                <span className="text-figure font-black tracking-tight text-loss">{formatNumber(data.avgSLRR)}</span>
+                <span className="text-label font-bold text-ink-faint">Max <span className="text-loss">{data.maxSLRR < 0 ? formatNumber(data.maxSLRR) : '0.00'}</span></span>
+              </div>
+              <div className="flex flex-col items-end">
+                <span className="text-label font-bold text-ink-faint uppercase tracking-widest">Avg TP</span>
+                <span className="text-figure font-black tracking-tight text-accent">{formatNumber(data.avgTPRR)}</span>
+                <span className="text-label font-bold text-ink-faint">Max <span className="text-accent">{data.maxTPRR > 0 ? formatNumber(data.maxTPRR) : '0.00'}</span></span>
+              </div>
             </div>
-            <div className="flex justify-between items-center">
-              <span className="text-caption font-bold text-ink-faint">Max TP RR</span>
-              <span className="text-small font-black text-accent">{data.maxTPRR > 0 ? formatNumber(data.maxTPRR) : '0.00'} R</span>
-            </div>
-            <div className="flex justify-between items-center pt-2 border-t border-line">
-              <span className="text-caption font-bold text-ink-faint">Avg SL RR</span>
-              <span className="text-small font-black text-loss">{formatNumber(data.avgSLRR)} R</span>
-            </div>
-            <div className="flex justify-between items-center">
-              <span className="text-caption font-bold text-ink-faint">Max SL RR</span>
-              <span className="text-small font-black text-loss">{data.maxSLRR < 0 ? formatNumber(data.maxSLRR) : '0.00'} R</span>
-            </div>
-            {/* The longest runs of losses and wins, the same bar as Performance's Streaks; held to the card's foot,
-                level with On Plan in a Row beside it. */}
-            <div className="mt-auto pt-2 border-t border-line">
+            <PieceBar heightClass="h-2 [--piece-min:0.5rem]" className="mt-3 mb-5" pieces={[
+              { key: 'sl', share: Math.abs(data.avgSLRR), color: 'bg-loss' },
+              { key: 'tp', share: data.avgTPRR, color: 'bg-accent' },
+            ]} />
+            {/* The longest runs of losses and wins, the same bar as Performance's Streaks, under the R figures. */}
+            <div className="mb-4">
               <StreakBar maxLoss={data.maxStreakL || 0} maxWin={data.maxStreakW || 0} />
+            </div>
+            {/* Under a line at the card's foot: how long the trading has kept to plan (moved here from Drawdown on
+                2026-12-13, so the Active DD gauge there runs the card's full height). */}
+            <div className="flex justify-between items-center gap-3 mt-auto pt-4 border-t border-line"
+              title="Days: trading days in a row with every trade on plan, no rule broken in the day's note (days without trades are skipped). Trades: trades in a row marked On Plan.">
+              <div className="min-w-0">
+                <p className="text-small font-bold text-ink-faint">On Plan in a Row</p>
+                <p className="text-label font-semibold text-ink-faint">Best {streak.best} {streak.best === 1 ? 'day' : 'days'} · {tradeStreak.best} {tradeStreak.best === 1 ? 'trade' : 'trades'}</p>
+              </div>
+              {/* Days on top; the trades under it, in the line the best run takes on the left. */}
+              <div className="shrink-0 text-right">
+                <span className="font-black text-ink flex items-center justify-end gap-1">
+                  {streak.current} <span className="text-caption font-bold text-ink-faint">{streak.current === 1 ? 'day' : 'days'}</span>
+                </span>
+                <p className="text-label font-semibold text-ink-faint">
+                  <span className="font-black text-ink">{tradeStreak.current}</span> {tradeStreak.current === 1 ? 'trade' : 'trades'}
+                </p>
+              </div>
             </div>
           </div>
         </div>
@@ -770,7 +789,7 @@ export default function Dashboard() {
             <CardTitle>Drawdown</CardTitle>
           </div>
 
-          {/* The drawdown under way: its figures and the R/$ switch on the left, the gauge beside them, as tall. */}
+          {/* The drawdown under way: its figures and the R/$ switch on the left, the gauge beside them, down to the card's foot. */}
           <div className="flex items-stretch justify-between gap-4 pt-2 flex-1 min-h-[120px]">
             <div className="flex flex-col justify-between gap-3 z-10 flex-1 pr-2 py-1">
               {/* In $ mode the dollars sit after the label, so no line moves when switching R and $. */}
@@ -827,24 +846,6 @@ export default function Dashboard() {
                   backgroundImage: `repeating-linear-gradient(-45deg, ${themeColor('loss', 0.35)} 0 1px, transparent 1px 4.24px)`,
                 }}
               />
-            </div>
-          </div>
-
-          {/* Under a line across the card: how long the trading has kept to plan, the other "right now" figure. */}
-          <div className="flex justify-between items-center gap-3 mt-4 pt-4 border-t border-line"
-            title="Days: trading days in a row with every trade on plan, no rule broken in the day's note (days without trades are skipped). Trades: trades in a row marked On Plan.">
-            <div className="min-w-0">
-              <p className="text-small font-bold text-ink-faint">On Plan in a Row</p>
-              <p className="text-label font-semibold text-ink-faint">Best {streak.best} {streak.best === 1 ? 'day' : 'days'} · {tradeStreak.best} {tradeStreak.best === 1 ? 'trade' : 'trades'}</p>
-            </div>
-            {/* Days on top; the trades under it, in the line the best run takes on the left. */}
-            <div className="shrink-0 text-right">
-              <span className="font-black text-ink flex items-center justify-end gap-1">
-                {streak.current} <span className="text-caption font-bold text-ink-faint">{streak.current === 1 ? 'day' : 'days'}</span>
-              </span>
-              <p className="text-label font-semibold text-ink-faint">
-                <span className="font-black text-ink">{tradeStreak.current}</span> {tradeStreak.current === 1 ? 'trade' : 'trades'}
-              </p>
             </div>
           </div>
         </div>
