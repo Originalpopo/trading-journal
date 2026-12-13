@@ -569,7 +569,8 @@ export default function PerformancePage() {
               <span className="text-caption font-normal text-ink-faint mt-0.5" title="Wins ÷ (wins + losses). Outcomes below counts break-evens too.">excl. {data.beTradesCount} BE</span>
             )}
           </div>
-          <div className="@container bg-accent p-5 rounded-card border border-accent shadow-raised shadow-accent/20 flex flex-col justify-center items-center text-center">
+          {/* Orange while the account has grown, red once it is below where it started. */}
+          <div className={`@container p-5 rounded-card border shadow-raised flex flex-col justify-center items-center text-center ${data.accountGrowth < 0 ? 'bg-loss border-loss shadow-loss/20' : 'bg-accent border-accent shadow-accent/20'}`}>
             <span className="text-label font-bold text-white uppercase tracking-widest mb-1">Account Growth</span>
             {/* 20px, or smaller when a large figure would not fit the card. */}
             <span style={fitFontSize(`${formatNumber(data.accountGrowth)}%`, '1.25rem')} className="leading-7 font-black text-white">{formatNumber(data.accountGrowth)}%</span>

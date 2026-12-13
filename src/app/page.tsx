@@ -585,7 +585,8 @@ export default function Dashboard() {
               {winRateText}
             </p>
           </div>
-          <div className="@container bg-accent p-6 rounded-card border border-accent shadow-raised shadow-accent/20 flex flex-col justify-center items-center text-center">
+          {/* Orange while the account has grown, red once it is below where it started. */}
+          <div className={`@container p-6 rounded-card border shadow-raised flex flex-col justify-center items-center text-center ${data.accountGrowth < 0 ? 'bg-loss border-loss shadow-loss/20' : 'bg-accent border-accent shadow-accent/20'}`}>
             <span className="text-label font-bold text-white uppercase tracking-widest mb-1">Account Growth</span>
             {/* Pointing at the figure (or tapping it on a phone) shows the return on deposits, which unlike
                 Account Growth falls when more money is deposited. */}
