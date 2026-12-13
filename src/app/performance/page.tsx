@@ -7,6 +7,7 @@ import { formatNumber, tooltipPositionOf, fitFontSize } from "@/lib/utils";
 import { healthTierFromProfitFactor } from "@/lib/stats";
 import HealthWeather from "@/components/HealthWeather";
 import { computePerformance, isShortPeriod, type SideMatrix } from "@/lib/performance";
+import { bucketBadge } from "@/lib/chartBuckets";
 import { useTradingDay } from "@/components/useTradingDay";
 import { tradingDayOf } from "@/lib/dayNotes";
 import { riskKeptAt } from "@/lib/risk";
@@ -373,9 +374,9 @@ export default function PerformancePage() {
       <div className="!mb-0 pt-6 h-[350px] flex flex-col w-full">
         <div ref={chartTitleRef} className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 mb-4">
           <CardTitle>Profit and Balance</CardTitle>
-          {data.isAggregated && (
+          {bucketBadge(data.chartBucket, data.perfBalanceData.length - 1) && (
             <span className="text-label font-bold text-ink-muted bg-surface-2 border border-line px-2 py-0.5 rounded-tag tracking-normal normal-case">
-              Daily Aggregated ({data.perfBalanceData.length - 1} Days)
+              {bucketBadge(data.chartBucket, data.perfBalanceData.length - 1)}
             </span>
           )}
         </div>
@@ -888,14 +889,15 @@ export default function PerformancePage() {
             options={{
               responsive: true, maintainAspectRatio: false,
               // More room above and below on a narrow screen, where the bars' labels stand upright.
-              layout: { padding: (c: { chart: { width: number } }) => c.chart.width / 12 < 44 ? { top: 44, bottom: 44 } : { top: 20, bottom: 20 } },
+              layout: { padding: (c: { chart: { width: number } }) => c.chart.width / data.activeMoyNames.length < 44 ? { top: 44, bottom: 44 } : { top: 20, bottom: 20 } },
               scales: {
                 y: { border: { display: false }, grid: { color: zeroLineColor }, ticks: { display: false }, grace: '20%', stacked: selectedMetric === 'COUNT' },
-                // Every month named, level, a month not traded yet in light grey; a smaller font on a phone so all twelve fit.
+                // Every month named, level, a month not traded yet in light grey; a smaller font on a phone so all twelve
+                // fit. Over several years (All) the names are thinned out where they would run into each other.
                 x: { grid: { display: false }, border: { display: false }, stacked: selectedMetric === 'COUNT', ticks: {
-                  autoSkip: false, maxRotation: 0,
+                  autoSkip: data.activeMoyNames.length > 12, maxRotation: 0,
                   color: (c: { index: number }) => data.moyTraded[c.index] ? themeColor('ink-muted') : themeColor('ink-disabled'),
-                  font: (c: { chart: { width: number } }) => ({ size: c.chart.width / 12 < 44 ? 10 : 12 }),
+                  font: (c: { chart: { width: number } }) => ({ size: c.chart.width / Math.min(12, data.activeMoyNames.length) < 44 ? 10 : 12 }),
                 } }
               },
               plugins: { legend: { display: false }, tooltip: chartTooltip(data.activeMoyCounts) }

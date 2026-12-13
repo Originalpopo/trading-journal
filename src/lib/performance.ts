@@ -6,6 +6,7 @@ import { formatDurationDetailed, calculateDurationInSeconds } from './utils.ts';
 import { themeColor } from './themeColors.ts';
 import { dayKey, tradingDayOf, tradingDayStartMs, DEFAULT_DAY_START_HOUR, type DayStart } from './dayNotes.ts';
 import { weekKeyOfDay } from './weekNotes.ts';
+import { pickBucket, bucketKey, bucketLabel } from './chartBuckets.ts';
 
 export interface PerfTrade extends StatTrade {
   time: string;
@@ -125,16 +126,17 @@ export function computePerformance(trades: PerfTrade[], funding: PerfFunding[], 
   const dowBEs: Record<number, number> = { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 };
 
   const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  const moyStats: Record<number, number> = { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0, 9: 0, 10: 0, 11: 0 };
-  const moyStatsPnL: Record<number, number> = { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0, 9: 0, 10: 0, 11: 0 };
-  const moyWins: Record<number, number> = { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0, 9: 0, 10: 0, 11: 0 };
-  const moyLosses: Record<number, number> = { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0, 9: 0, 10: 0, 11: 0 };
-  const moyBEs: Record<number, number> = { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0, 9: 0, 10: 0, 11: 0 };
+  const moyStats: Record<number, number> = {};
+  const moyStatsPnL: Record<number, number> = {};
+  const moyWins: Record<number, number> = {};
+  const moyLosses: Record<number, number> = {};
+  const moyBEs: Record<number, number> = {};
+  // The Month chart's bars are months of a given year, keyed year × 12 + month, so on All each year's months
+  // stand apart (January 2026 and January 2027 are two bars). A month with nothing in it has no entry.
   // Gain (%) of the Month chart: compounded per trade as the Hour and Day charts, so a deposit in the middle of a
-  // month doesn't count as a gain, and on All the same month of different years compounds into one bar.
+  // month doesn't count as a gain.
   const moyGrowth: Record<number, number> = {};
   const moyPnL: Record<number, number> = {};
-  for (let i = 0; i < 12; i++) { moyGrowth[i] = 1; moyPnL[i] = 0; }
 
   const matrix: Record<string, SideMatrix> = {};
   const tfMatrix: Record<string, SideMatrix> = {};
@@ -187,8 +189,9 @@ export function computePerformance(trades: PerfTrade[], funding: PerfFunding[], 
   let periodPnl = 0;
   let lowestPeriodPnl = 0;
 
-  const shouldAggregate = currentEvents.filter(evt => evt.type !== 'outside').length > 500;
-  const dailyPerfPoints = new Map<string, { balance: number, pnl: number, timestamp: number, isFundingOnly: boolean }>();
+  // Every trade and funding of the period as a point of the Profit and Balance chart; grouped by day, week or
+  // month below when the period is long (chartBuckets.ts).
+  const rawPoints: { time: number; balance: number; pnl: number; label: string; isFunding: boolean; isBE: boolean }[] = [];
 
   const perfBalanceData = [runningBalance];
   const perfBalanceLabels = ["Start"];
@@ -225,27 +228,10 @@ export function computePerformance(trades: PerfTrade[], funding: PerfFunding[], 
     if (evt.type === 'funding') {
       runningBalance = subMoney(addMoney(runningBalance, evt.data.deposit), evt.data.withdraw);
 
-      if (shouldAggregate) {
-        const d = evt.timeObj;
-        const dateKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-        const existing = dailyPerfPoints.get(dateKey);
-        if (existing) {
-          existing.balance = runningBalance;
-          existing.timestamp = evt.timeObj.getTime();
-        } else {
-          dailyPerfPoints.set(dateKey, { balance: runningBalance, pnl: 0, timestamp: evt.timeObj.getTime(), isFundingOnly: true });
-        }
-      } else {
-        perfBalanceData.push(runningBalance);
-        perfPnlData.push(0);
-        perfPnlColors.push('transparent');
-
-        let dateStr = "Funding";
-        if (evt.data.time) {
-          try { dateStr = evt.data.time.split(' ')[0]; } catch { }
-        }
-        perfBalanceLabels.push(dateStr);
-      }
+      rawPoints.push({
+        time: evt.timeObj.getTime(), balance: runningBalance, pnl: 0, isFunding: true, isBE: false,
+        label: evt.data.time ? evt.data.time.split(' ')[0] : 'Funding',
+      });
     } else if (evt.type === 'trade') {
       const t = evt.data;
       const entryTimeObj = new Date((t.entryTime || t.time).replace(' ', 'T'));
@@ -320,28 +306,28 @@ export function computePerformance(trades: PerfTrade[], funding: PerfFunding[], 
       // The Hour chart above keeps the hour the trade was entered.
       const closedDay = isNaN(evt.timeObj.getTime()) ? null : new Date(`${tradingDayOf(evt.timeObj, dayStart)}T00:00:00`);
       if (closedDay) {
-        const mMonth = closedDay.getMonth();
+        const mMonth = closedDay.getFullYear() * 12 + closedDay.getMonth();
         const dDay = closedDay.getDay();
 
-        moyGrowth[mMonth] *= growth;
-        moyPnL[mMonth] = addMoney(moyPnL[mMonth], pnl);
+        moyGrowth[mMonth] = (moyGrowth[mMonth] ?? 1) * growth;
+        moyPnL[mMonth] = addMoney(moyPnL[mMonth] ?? 0, pnl);
 
         dowStats[dDay] += rrVal;
         dowStatsPnL[dDay] = addMoney(dowStatsPnL[dDay], pnl);
         dowGrowth[dDay] *= growth;
-        moyStats[mMonth] += rrVal;
-        moyStatsPnL[mMonth] = addMoney(moyStatsPnL[mMonth], pnl);
+        moyStats[mMonth] = (moyStats[mMonth] ?? 0) + rrVal;
+        moyStatsPnL[mMonth] = addMoney(moyStatsPnL[mMonth] ?? 0, pnl);
 
         if (isBE) {
           dowBEs[dDay]++;
-          moyBEs[mMonth]++;
+          moyBEs[mMonth] = (moyBEs[mMonth] ?? 0) + 1;
         } else {
           if (isWin) {
             dowWins[dDay]++;
-            moyWins[mMonth]++;
+            moyWins[mMonth] = (moyWins[mMonth] ?? 0) + 1;
           } else {
             dowLosses[dDay]++;
-            moyLosses[mMonth]++;
+            moyLosses[mMonth] = (moyLosses[mMonth] ?? 0) + 1;
           }
         }
       }
@@ -374,52 +360,46 @@ export function computePerformance(trades: PerfTrade[], funding: PerfFunding[], 
       periodPnl = addMoney(periodPnl, pnl);
       if (periodPnl < lowestPeriodPnl) lowestPeriodPnl = periodPnl;
 
-      if (shouldAggregate) {
-        const d = evt.timeObj;
-        const dateKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-        const existing = dailyPerfPoints.get(dateKey);
-        if (existing) {
-          existing.balance = runningBalance;
-          existing.pnl = addMoney(existing.pnl, pnl);
-          existing.timestamp = evt.timeObj.getTime();
-          existing.isFundingOnly = false;
-        } else {
-          dailyPerfPoints.set(dateKey, { balance: runningBalance, pnl: pnl, timestamp: evt.timeObj.getTime(), isFundingOnly: false });
-        }
-      } else {
-        perfBalanceData.push(runningBalance);
-        perfPnlData.push(pnl);
-        perfPnlColors.push(isBE ? themeColor('ink-disabled') : (pnl >= 0 ? themeColor('accent') : themeColor('loss')));
-
-        tradeCount++;
-        let dateStr = "Trade " + tradeCount;
-        if (t.time) {
-          try { dateStr = t.time.split(' ')[0]; } catch { }
-        }
-        perfBalanceLabels.push(dateStr);
-      }
+      tradeCount++;
+      rawPoints.push({
+        time: evt.timeObj.getTime(), balance: runningBalance, pnl, isFunding: false, isBE,
+        label: t.time ? t.time.split(' ')[0] : `Trade ${tradeCount}`,
+      });
     }
   });
 
-  if (shouldAggregate) {
-    const sortedDaily = Array.from(dailyPerfPoints.entries()).sort((a, b) => a[1].timestamp - b[1].timestamp);
-    sortedDaily.forEach(([, day]) => {
-      perfBalanceData.push(day.balance);
-      perfPnlData.push(day.pnl);
-      if (day.isFundingOnly && day.pnl === 0) {
-        perfPnlColors.push('transparent');
-      } else if (day.pnl === 0) {
-        perfPnlColors.push(themeColor('ink-disabled'));
-      } else if (day.pnl > 0) {
-        perfPnlColors.push(themeColor('accent'));
+  const chartBucket = pickBucket(rawPoints.map(p => p.time), dayStart);
+  if (chartBucket === 'trade') {
+    rawPoints.forEach(p => {
+      perfBalanceData.push(p.balance);
+      perfPnlData.push(p.pnl);
+      perfPnlColors.push(p.isFunding ? 'transparent' : p.isBE ? themeColor('ink-disabled') : p.pnl >= 0 ? themeColor('accent') : themeColor('loss'));
+      perfBalanceLabels.push(p.label);
+    });
+  } else {
+    // A group's point: the balance it ended at, and the P&L of its trades together.
+    const groups = new Map<string, { balance: number; pnl: number; isFundingOnly: boolean }>();
+    rawPoints.forEach(p => {
+      const key = bucketKey(p.time, chartBucket, dayStart)!;
+      const g = groups.get(key);
+      if (g) {
+        g.balance = p.balance;
+        g.pnl = addMoney(g.pnl, p.pnl);
+        g.isFundingOnly = g.isFundingOnly && p.isFunding;
       } else {
-        perfPnlColors.push(themeColor('loss'));
+        groups.set(key, { balance: p.balance, pnl: p.pnl, isFundingOnly: p.isFunding });
       }
-      const d = new Date(day.timestamp);
-      perfBalanceLabels.push(`${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear().toString().slice(-2)}`);
+    });
+    groups.forEach((g, key) => {
+      perfBalanceData.push(g.balance);
+      perfPnlData.push(g.pnl);
+      perfPnlColors.push(
+        g.isFundingOnly && g.pnl === 0 ? 'transparent'
+          : g.pnl === 0 ? themeColor('ink-disabled')
+          : g.pnl > 0 ? themeColor('accent') : themeColor('loss'));
+      perfBalanceLabels.push(bucketLabel(key, chartBucket));
     });
   }
-
 
   const summary = summarizeTrades(currentEvents.flatMap(evt => (evt.type === 'trade' ? [evt.data] : [])));
   // How many trades of the period kept to the risk set, went over it, or can't be told.
@@ -502,22 +482,30 @@ export function computePerformance(trades: PerfTrade[], funding: PerfFunding[], 
   const activeDowBEs = activeDowKeys.map(k => dowBEs[k]);
 
   // All twelve months, so the axis is the same every year; a month with nothing in it has no bar (null).
-  const activeMoyKeys = monthNames.map((_, k) => k);
-  const isMonthTraded = (k: number) => (selectedMetric === 'RR' || selectedMetric === 'AVG_R' ? moyStats[k] : moyStatsPnL[k]) !== 0 || moyPnL[k] !== 0 || moyWins[k] > 0 || moyLosses[k] > 0 || moyBEs[k] > 0;
-  const activeMoyNames = activeMoyKeys.map(k => monthNames[k]);
+  // All twelve months of every year from the first traded to the last, so the axis is the same every year; a
+  // year period shows its own twelve. A month with nothing in it has no bar (null). Over more than one year
+  // (All) each month carries its year: "Jan 26".
+  const tradedYears = Object.keys(moyPnL).map(k => Math.floor(Number(k) / 12));
+  const periodYear = /^\d{4}$/.test(selectedPeriod) ? Number(selectedPeriod) : new Date(filters.now ?? Date.now()).getFullYear();
+  const firstYear = tradedYears.length ? Math.min(...tradedYears) : periodYear;
+  const lastYear = tradedYears.length ? Math.max(...tradedYears) : periodYear;
+  const activeMoyKeys = Array.from({ length: (lastYear - firstYear + 1) * 12 }, (_, i) => firstYear * 12 + i);
+  const n = (v: number | undefined) => v ?? 0;
+  const isMonthTraded = (k: number) => k in moyPnL;
+  const activeMoyNames = activeMoyKeys.map(k => firstYear === lastYear ? monthNames[k % 12] : `${monthNames[k % 12]} ${String(Math.floor(k / 12)).slice(-2)}`);
   const moyTraded = activeMoyKeys.map(isMonthTraded);
-  const activeMoyCounts = activeMoyKeys.map(k => moyWins[k] + moyLosses[k] + moyBEs[k]);
+  const activeMoyCounts = activeMoyKeys.map(k => n(moyWins[k]) + n(moyLosses[k]) + n(moyBEs[k]));
   const moyRRData = activeMoyKeys.map((k, i): number | null => {
     if (!isMonthTraded(k)) return null;
-    if (selectedMetric === 'RR') return moyStats[k];
-    if (selectedMetric === 'AVG_R') return avgR(moyStats[k], activeMoyCounts[i]);
+    if (selectedMetric === 'RR') return n(moyStats[k]);
+    if (selectedMetric === 'AVG_R') return avgR(n(moyStats[k]), activeMoyCounts[i]);
     if (selectedMetric === 'GAIN') return (moyGrowth[k] - 1) * 100;
-    return moyStatsPnL[k];
+    return n(moyStatsPnL[k]);
   });
   const moyRRColors = moyRRData.map(v => (v ?? 0) >= 0 ? themeColor('accent') : themeColor('loss'));
-  const activeMoyWins = activeMoyKeys.map(k => moyWins[k]);
-  const activeMoyLosses = activeMoyKeys.map(k => moyLosses[k]);
-  const activeMoyBEs = activeMoyKeys.map(k => moyBEs[k]);
+  const activeMoyWins = activeMoyKeys.map(k => n(moyWins[k]));
+  const activeMoyLosses = activeMoyKeys.map(k => n(moyLosses[k]));
+  const activeMoyBEs = activeMoyKeys.map(k => n(moyBEs[k]));
 
   const matrixSorted = Object.entries(matrix).sort(byTotalPnl);
   const tfMatrixSorted = Object.entries(tfMatrix).sort(byTotalPnl);
@@ -540,6 +528,6 @@ export function computePerformance(trades: PerfTrade[], funding: PerfFunding[], 
     activeDowNames, dowTraded, activeDowData, dowColors, activeDowWins, activeDowLosses, activeDowBEs, activeDowCounts,
     activeMoyNames, moyTraded, moyRRData, moyRRColors, activeMoyWins, activeMoyLosses, activeMoyBEs, activeMoyCounts,
     matrixSorted,
-    isAggregated: shouldAggregate
+    chartBucket
   };
 }

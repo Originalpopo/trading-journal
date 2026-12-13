@@ -29,8 +29,9 @@ test('a year shows its own trades on top of the balance carried over', () => {
   assert.equal(p.mainWinRate, 50);
   assert.deepEqual(p.perfBalanceData, [48, 148, 151, 149.5, 149.6]);
   assert.deepEqual(p.perfPnlData, [0, 0, 3, -1.5, 0.1]);
-  assert.deepEqual(p.perfBalanceLabels, ['Start', '2026-01-02', '2026-01-05', '2026-01-06', '2026-02-03']);
-  assert.equal(p.isAggregated, false);
+  // A month of trading is drawn a day a point (each trade here on a day of its own).
+  assert.deepEqual(p.perfBalanceLabels, ['Start', '2/1/26', '5/1/26', '6/1/26', '3/2/26']);
+  assert.equal(p.chartBucket, 'day');
 });
 
 test('all years start from zero', () => {
@@ -248,16 +249,23 @@ test('monthly gain: a deposit in the middle of the month is not a gain', () => {
   close(p.moyRRData[2]!, 21);
 });
 
-test('monthly gain on All: the same month of two years compounds into one bar', () => {
+test('monthly gain on All: every month of every year is a bar of its own, and all of them multiply out to Account Growth', () => {
   const fund = [{ time: '2025-03-01 09:00:00', deposit: 100, withdraw: 0 }];
   const ts: PerfTrade[] = [
     { time: '2025-03-05 10:00:00', profit: 10, risk: 1, rr: 1, symbol: 'XAUUSD', side: 'BUY' },
     { time: '2026-03-05 10:00:00', profit: -11, risk: 1, rr: -1, symbol: 'XAUUSD', side: 'BUY' },
   ];
   const p = computePerformance(ts, fund, filters({ selectedPeriod: 'ALL', selectedMetric: 'GAIN' }));
-  // +10% then -10%: 1.1 × 0.9 = 0.99, so -1%.
-  close(p.moyRRData[2]!, -1);
-  close(p.moyRRData[2]!, p.accountGrowth);
+  // Twelve months of 2025, then twelve of 2026, each named with its year.
+  assert.equal(p.activeMoyNames.length, 24);
+  assert.deepEqual([p.activeMoyNames[0], p.activeMoyNames[2], p.activeMoyNames[14]], ['Jan 25', 'Mar 25', 'Mar 26']);
+  // March 2025 +10%, March 2026 -10%: 1.1 × 0.9 = 0.99, so -1% in all.
+  close(p.moyRRData[2]!, 10);
+  close(p.moyRRData[14]!, -10);
+  assert.deepEqual(p.moyTraded.map((t, i) => (t ? i : -1)).filter(i => i >= 0), [2, 14]);
+  const product = p.moyRRData.reduce<number>((acc, v) => acc * (1 + (v ?? 0) / 100), 1);
+  close((product - 1) * 100, p.accountGrowth);
+  close(p.accountGrowth, -1);
 });
 
 test('hour and weekday gain: all the bars multiply out to Account Growth', () => {
@@ -273,7 +281,7 @@ test('more than 500 events are drawn one point per day', () => {
     time: `2026-03-0${i < 300 ? 2 : 3} 10:00:00`, profit: 0.01, risk: 1, rr: 0.01, symbol: 'XAUUSD', side: 'BUY',
   }));
   const p = computePerformance(many, [], filters());
-  assert.equal(p.isAggregated, true);
+  assert.equal(p.chartBucket, 'day');
   assert.deepEqual(p.perfBalanceData, [0, 3, 5.01]);
   assert.deepEqual(p.perfPnlData, [0, 3, 2.01]);
   assert.deepEqual(p.perfBalanceLabels, ['Start', '2/3/26', '3/3/26']);
@@ -345,4 +353,24 @@ test('account growth is time-weighted from the balance carried into the period; 
   close(computePerformance(trades, funding, filters()).accountGrowth, (149.6 / 148 - 1) * 100);
   // All years: 50 falls to 48, then 148 grows to 149.6.
   close(computePerformance(trades, funding, filters({ selectedPeriod: 'ALL' })).accountGrowth, (48 / 50 * 149.6 / 148 - 1) * 100);
+});
+
+test('a year of trading is drawn a week a point: each week its P&L, ending at its balance', () => {
+  const t = (time: string, profit: number): PerfTrade => ({ time, profit, risk: 1, rr: profit, symbol: 'XAUUSD', side: 'BUY' });
+  const fund = [{ time: '2026-01-02 09:00:00', deposit: 100, withdraw: 0 }];
+  // Sunday 4 January to Saturday 10 January is one week; 12 January the next; 1 June far later.
+  const ts = [t('2026-01-05 10:00:00', 2), t('2026-01-09 10:00:00', -0.5), t('2026-01-12 10:00:00', 1), t('2026-06-01 10:00:00', 3)];
+  const p = computePerformance(ts, fund, filters());
+  assert.equal(p.chartBucket, 'week');
+  assert.deepEqual(p.perfBalanceLabels, ['Start', '28/12/25 – 3/1/26', '4/1/26 – 10/1/26', '11/1/26 – 17/1/26', '31/5/26 – 6/6/26']);
+  assert.deepEqual(p.perfPnlData, [0, 0, 1.5, 1, 3]);
+  assert.deepEqual(p.perfBalanceData, [0, 100, 101.5, 102.5, 105.5]);
+  // The figures are those of the trades, however they are drawn.
+  assert.equal(p.netProfit, 5.5);
+});
+
+test('a single year shows its months without the year', () => {
+  const p = computePerformance(trades, funding, filters());
+  assert.equal(p.activeMoyNames[0], 'Jan');
+  assert.equal(p.activeMoyNames.length, 12);
 });

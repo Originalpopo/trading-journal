@@ -5,15 +5,13 @@
 // Kept free of app imports so it can be unit-tested with `node --test`.
 import { addMoney, subMoney } from './money.ts';
 import { tradingDayOf, tradingDayStartMs, DEFAULT_DAY_START_HOUR, type DayStart } from './dayNotes.ts';
+import { pickBucket, bucketKey, bucketLabel, type ChartBucket } from './chartBuckets.ts';
 
 // TODAY is today's trading day, counted like the Today's Target bar (a day starts at the hour set in Settings).
 export const CHART_RANGES = ['TODAY', '1W', '1M', '3M', '1Y', 'ALL'] as const;
 export const CHART_RANGE_LABELS: Record<ChartRange, string> = { TODAY: 'Today', '1W': '1W', '1M': '1M', '3M': '3M', '1Y': '1Y', ALL: 'All' };
 export type ChartRange = (typeof CHART_RANGES)[number];
 export const DEFAULT_CHART_RANGE: ChartRange = '1M';
-
-// Above this many points in the range, the chart shows one point per day (the last of each day).
-const MAX_POINTS = 500;
 
 export interface SeriesEvent {
   type: 'trade' | 'funding';
@@ -35,6 +33,7 @@ export interface EquitySeries {
   low: number | null;
   lowIndex: number; // where that low is in this series; 0 = the left edge
   current: number; // equity now
+  bucket: ChartBucket; // one point per trade, or per day, week or month (chartBuckets.ts)
 }
 
 // When a range starts, or null for all of it.
@@ -57,10 +56,6 @@ const dateLabel = (ms: number) => {
 const timeLabel = (ms: number) => {
   const d = new Date(ms);
   return `${dateLabel(ms)} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-};
-const dayOf = (ms: number) => {
-  const d = new Date(ms);
-  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
 };
 
 interface Point { time: number; equity: number; balance: number; isPeak: boolean; isLow?: boolean }
@@ -129,19 +124,23 @@ export function equitySeries(events: SeriesEvent[], range: ChartRange, now: numb
     rangeLow = bottomAt >= 0 ? seq[bottomAt] : null;
     points = inRange.map((p, i) => ({ ...p, isPeak: i + 1 === topAt, isLow: i + 1 === bottomAt }));
   }
-  if (points.length > MAX_POINTS) {
-    // The last point of each day; the day the peak (or the low) was set keeps it.
-    const byDay = new Map<string, Point>();
+  // Grouped by day, week or month for a longer stretch (chartBuckets.ts): the last point of each group stands for
+  // it, and the group the peak (or the low) was set in keeps it.
+  const bucket = pickBucket(points.map(p => p.time), dayStart);
+  let pointLabels = points.map(p => label(p.time));
+  if (bucket !== 'trade') {
+    const byKey = new Map<string, Point>();
     for (const p of points) {
-      const key = dayOf(p.time);
-      const isPeak = p.isPeak || !!byDay.get(key)?.isPeak;
-      const isLow = p.isLow || !!byDay.get(key)?.isLow;
-      byDay.set(key, { ...p, isPeak, isLow });
+      const key = bucketKey(p.time, bucket, dayStart)!;
+      const isPeak = p.isPeak || !!byKey.get(key)?.isPeak;
+      const isLow = p.isLow || !!byKey.get(key)?.isLow;
+      byKey.set(key, { ...p, isPeak, isLow });
     }
-    points = [...byDay.values()];
+    points = [...byKey.values()];
+    pointLabels = [...byKey.keys()].map(key => bucketLabel(key, bucket));
   }
 
-  const labels = [anchor.label, ...points.map(p => label(p.time))];
+  const labels = [anchor.label, ...pointLabels];
   const equitySeries = [anchor.equity, ...points.map(p => p.equity)];
   const balanceSeries = [anchor.balance, ...points.map(p => p.balance)];
   // Nothing happened in the range: a flat line from its start to now.
@@ -157,5 +156,6 @@ export function equitySeries(events: SeriesEvent[], range: ChartRange, now: numb
     peak: rangePeak, peakIndex: peakInRange >= 0 ? peakInRange + 1 : 0,
     low: rangeLow, lowIndex: lowInRange >= 0 ? lowInRange + 1 : 0,
     current: equity,
+    bucket,
   };
 }

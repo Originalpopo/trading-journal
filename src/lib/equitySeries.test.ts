@@ -168,3 +168,23 @@ test("Today shows today's trades from where the account stood, with times and th
   assert.equal(s.low, 15);
   assert.equal(s.current, 18);
 });
+
+test('a long range is drawn a week a point; the week of the peak keeps the peak', () => {
+  const events: SeriesEvent[] = [deposit(300, 100)];
+  for (let d = 250; d >= 1; d -= 2) events.push(trade(d, d === 100 ? 50 : d === 98 ? -40 : 0.5));
+  const s = equitySeries(events, '1Y', NOW);
+  assert.equal(s.bucket, 'week');
+  assert.ok(s.equity.length < 45);
+  // The line still ends where the account is now.
+  assert.equal(s.equity[s.equity.length - 1], s.current);
+  assert.ok(s.labels[s.peakIndex].includes(' – '));
+  const peakWeekStart = new Date(NOW - 100 * day);
+  peakWeekStart.setDate(peakWeekStart.getDate() - peakWeekStart.getDay());
+  assert.ok(s.labels[s.peakIndex].startsWith(`${peakWeekStart.getDate()}/${peakWeekStart.getMonth() + 1}/`));
+});
+
+test('a short range stays a trade a point', () => {
+  const s = equitySeries([deposit(40, 100), trade(5, 1), trade(5, 2), trade(3, -1)], '1W', NOW);
+  assert.equal(s.bucket, 'trade');
+  assert.deepEqual(s.equity.length, 4);
+});
