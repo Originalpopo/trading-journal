@@ -193,3 +193,49 @@ body {
         animation: none;
     }
 }
+
+/* Weather icons (WeatherIcons.tsx): the one in use in the title line moves gently on a loop, slow and small,
+   since it is always on screen. Still for anyone whose device asks for reduced motion. */
+.wx1-cloud { animation: wx1-sway 3.2s ease-in-out infinite; }
+.wx1-drop { opacity: 0; animation: wx1-fall 1.6s linear infinite; }
+@keyframes wx1-sway { 0%, 100% { transform: translateX(-0.5px); } 50% { transform: translateX(0.5px); } }
+@keyframes wx1-fall {
+    0% { transform: translate(0.6px, -1.4px); opacity: 0; }
+    25%, 75% { opacity: 1; }
+    100% { transform: translate(-0.6px, 1.4px); opacity: 0; }
+}
+
+.wx2-cloud { animation: wx2-bob 3s ease-in-out infinite; }
+.wx2-bolt { opacity: 0.35; animation: wx2-flash 3s linear infinite; }
+@keyframes wx2-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-0.5px); } }
+@keyframes wx2-flash {
+    0%, 63% { opacity: 0.35; }
+    65% { opacity: 1; }
+    68% { opacity: 0.4; }
+    71%, 78% { opacity: 1; }
+    88%, 100% { opacity: 0.35; }
+}
+
+.wx3-cloud { transform-box: fill-box; transform-origin: center; animation: wx3-drift 6s ease-in-out infinite; }
+@keyframes wx3-drift {
+    0%, 100% { transform: translateX(-1px) scale(1); }
+    25%, 75% { transform: translateX(0) scale(1.03); }
+    50% { transform: translateX(1px) scale(1); }
+}
+
+.wx4-sun { animation: wx4-rise 6s ease-in-out infinite; }
+.wx4-rays { transform-box: view-box; transform-origin: 12px 12px; animation: wx-spin 12s linear infinite; }
+@keyframes wx4-rise { 0%, 100% { transform: translateY(1.5px); } 50% { transform: translateY(-0.5px); } }
+
+.wx5-rays { transform-box: view-box; transform-origin: 12px 12px; animation: wx-spin 12s linear infinite; }
+.wx5-ray { animation: wx5-pulse 3s ease-in-out infinite; }
+@keyframes wx5-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
+
+@keyframes wx-spin { to { transform: rotate(360deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+    .wx1-cloud, .wx1-drop, .wx2-cloud, .wx2-bolt, .wx3-cloud, .wx4-sun, .wx4-rays, .wx5-rays, .wx5-ray {
+        animation: none;
+    }
+    .wx1-drop, .wx2-bolt { opacity: 1; }
+}
