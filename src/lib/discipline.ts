@@ -86,15 +86,17 @@ export function disciplineByDay(trades: PlanTrade[], notes: RuleNote[], startHou
   return days;
 }
 
-// Clean trading days in a row: `current` counts back from the latest day, `best` is the longest run.
-export function disciplineStreak(trades: PlanTrade[], notes: RuleNote[], startHour: DayStart, alsoBroken?: Set<string>): { current: number; best: number } {
+// Clean trading days in a row: `current` counts back from the latest day, `best` is the longest run, `previous` the
+// longest run before the current one (the record the current run is up against; 0 when there was none).
+export function disciplineStreak(trades: PlanTrade[], notes: RuleNote[], startHour: DayStart, alsoBroken?: Set<string>): { current: number; best: number; previous: number } {
   const ordered = [...disciplineByDay(trades, notes, startHour, alsoBroken).entries()].sort(([a], [b]) => a.localeCompare(b));
-  let run = 0, best = 0;
+  let run = 0, best = 0, previous = 0;
   for (const [, state] of ordered) {
-    run = state === 'clean' ? run + 1 : 0;
+    if (state === 'clean') run++;
+    else { previous = Math.max(previous, run); run = 0; }
     best = Math.max(best, run);
   }
-  return { current: run, best };
+  return { current: run, best, previous };
 }
 
 // On-plan trades in a row, in the order they closed: `current` counts back from the latest trade, `best` is the

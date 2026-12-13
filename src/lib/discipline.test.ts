@@ -50,12 +50,21 @@ test('disciplineByDay: an off-plan trade or a ticked rule breaks the day; a day 
 test('disciplineStreak counts clean trading days back from the latest, skipping days off', () => {
   const clean = (d: string) => ({ time: `${d}T09:00:00`, profit: 1, ...on });
   const t = [clean('2026-10-01'), clean('2026-10-02'), clean('2026-10-03'), { ...clean('2026-10-06'), ...off }, clean('2026-10-07'), clean('2026-10-09')];
-  assert.deepEqual(disciplineStreak(t, [], 0), { current: 2, best: 3 });
+  assert.deepEqual(disciplineStreak(t, [], 0), { current: 2, best: 3, previous: 3 });
   // A rule broken on the latest day ends the run, even without an off-plan trade.
-  assert.deepEqual(disciplineStreak(t, [{ date: '2026-10-09', brokenRules: ['a'] }], 0), { current: 0, best: 3 });
-  assert.deepEqual(disciplineStreak([], [], 0), { current: 0, best: 0 });
+  assert.deepEqual(disciplineStreak(t, [{ date: '2026-10-09', brokenRules: ['a'] }], 0), { current: 0, best: 3, previous: 3 });
+  assert.deepEqual(disciplineStreak([], [], 0), { current: 0, best: 0, previous: 0 });
   // So does trading on after the daily target.
-  assert.deepEqual(disciplineStreak(t, [], 0, new Set(['2026-10-09'])), { current: 0, best: 3 });
+  assert.deepEqual(disciplineStreak(t, [], 0, new Set(['2026-10-09'])), { current: 0, best: 3, previous: 3 });
+});
+
+test('disciplineStreak: the record before the current run, and a run that beats it', () => {
+  const clean = (d: string) => ({ time: `${d}T09:00:00`, profit: 1, ...on });
+  // 2 clean days, a broken one, then 4 clean: the current run (4) is past the old record (2).
+  const t = [clean('2026-10-01'), clean('2026-10-02'), { ...clean('2026-10-05'), ...off }, clean('2026-10-06'), clean('2026-10-07'), clean('2026-10-08'), clean('2026-10-09')];
+  assert.deepEqual(disciplineStreak(t, [], 0), { current: 4, best: 4, previous: 2 });
+  // Never broken: no record before it.
+  assert.deepEqual(disciplineStreak(t.slice(0, 2), [], 0), { current: 2, best: 2, previous: 0 });
 });
 
 test('with days starting at 5am, a 3am close belongs to the day before', () => {

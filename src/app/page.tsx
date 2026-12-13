@@ -2,8 +2,8 @@
 
 import { useJournalStore } from "@/store/useJournalStore";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CheckCircle2, AlertTriangle, Check, X } from "lucide-react";
-import { disciplineStreak, onPlanTradeStreak } from "@/lib/discipline";
+import { CheckCircle2, AlertTriangle, Check, X, Crown } from "lucide-react";
+import { disciplineStreak } from "@/lib/discipline";
 import DailyTargetBar from "@/components/DailyTargetBar";
 import RiskPerTrade from "@/components/RiskPerTrade";
 import { useTradingDay } from "@/components/useTradingDay";
@@ -82,6 +82,7 @@ const startPeakFade = (chart: ChartJS<'line'>) => {
 };
 
 // A dollar figure on the chart's lines; below zero on a short range (the P&L since the first trade), as -$37.20.
+const dayCount = (n: number) => `${n} ${n === 1 ? 'day' : 'days'}`;
 const signedDollars = (v: number) => `${v < 0 ? '-' : ''}$${formatNumber(Math.abs(v))}`;
 
 // While the equity is below its highest point, a faint dashed line marks that peak (the Peak line): from the peak's
@@ -295,8 +296,10 @@ export default function Dashboard() {
   // Clean trading days in a row, over all trades: the same figure as on the Notes page.
   // Trading on after the daily target does not break the streak: whether it pays is being measured on the Notes page.
   const streak = useMemo(() => disciplineStreak(trades, dayNotes, startHour), [trades, dayNotes, startHour]);
-  // And on-plan trades in a row, by the trade's own mark only.
-  const tradeStreak = useMemo(() => onPlanTradeStreak(trades), [trades]);
+  // On Plan in a Row: the current run against the record before it; at the record or past it, the days beyond (+N).
+  const onPlanRecord = streak.current > 0 && streak.current >= streak.previous;
+  const onPlanOver = streak.previous > 0 ? Math.max(0, streak.current - streak.previous) : 0;
+  const onPlanUpTo = streak.current - onPlanOver;
   const [isBalanceCheckOpen, setIsBalanceCheckOpen] = useState(false);
   // Recomputed from the saved broker balance, so a trade added or removed later shows up here.
   const brokerCheck = useMemo(
@@ -764,23 +767,23 @@ export default function Dashboard() {
             <div className="mb-4">
               <StreakBar maxLoss={data.maxStreakL || 0} maxWin={data.maxStreakW || 0} />
             </div>
-            {/* Under a line at the card's foot: how long the trading has kept to plan (moved here from Drawdown on
-                2026-12-13, so the Active DD gauge there runs the card's full height). */}
-            <div className="flex justify-between items-center gap-3 mt-auto pt-4 border-t border-line"
-              title="Days: trading days in a row with every trade on plan, no rule broken in the day's note (days without trades are skipped). Trades: trades in a row marked On Plan.">
-              <div className="min-w-0">
-                <p className="text-small font-bold text-ink-faint">On Plan in a Row</p>
-                <p className="text-label font-semibold text-ink-faint">Best {streak.best} {streak.best === 1 ? 'day' : 'days'} · {tradeStreak.best} {tradeStreak.best === 1 ? 'trade' : 'trades'}</p>
+            {/* Under a line at the card's foot: clean trading days in a row (moved here from Drawdown on 2026-12-13), as
+                the streak bar above, against the record before this run. Below the record the run is grey and the rest
+                of the way a lighter grey; at the record it turns orange with a crown, and the days past it are a piece
+                of their own (+N), so the old record is the gap between the pieces. */}
+            <div className="mt-auto pt-4 border-t border-line flex flex-col gap-1"
+              title="Trading days in a row with every trade on plan and no rule broken in the day's note (days without trades are skipped).">
+              <div className="flex justify-between text-label font-bold text-ink-muted">
+                <span>On Plan in a Row</span>
+                {onPlanRecord
+                  ? <span className="flex items-center gap-1 text-accent"><Crown className="w-3 h-3" />Best</span>
+                  : <span>Best {dayCount(streak.previous)}</span>}
               </div>
-              {/* Days on top; the trades under it, in the line the best run takes on the left. */}
-              <div className="shrink-0 text-right">
-                <span className="font-black text-ink flex items-center justify-end gap-1">
-                  {streak.current} <span className="text-caption font-bold text-ink-faint">{streak.current === 1 ? 'day' : 'days'}</span>
-                </span>
-                <p className="text-label font-semibold text-ink-faint">
-                  <span className="font-black text-ink">{tradeStreak.current}</span> {tradeStreak.current === 1 ? 'trade' : 'trades'}
-                </p>
-              </div>
+              <PieceBar heightClass="h-6 [--piece-min:1.5rem]" className="text-caption font-bold" pieces={[
+                { key: 'run', share: onPlanUpTo, color: onPlanRecord ? 'bg-accent text-white' : 'bg-ink-faint text-white', label: onPlanUpTo > 0 ? (onPlanOver > 0 ? onPlanUpTo : dayCount(streak.current)) : null },
+                { key: 'over', share: onPlanOver, color: 'bg-accent text-white', label: onPlanOver > 0 ? <span className="flex items-center gap-1">+{onPlanOver}<Crown className="w-3 h-3" /></span> : null },
+                { key: 'left', share: Math.max(0, streak.previous - streak.current) || (streak.current === 0 ? 1 : 0), color: 'bg-surface-2 text-ink-faint', label: streak.current === 0 ? dayCount(0) : null },
+              ]} />
             </div>
           </div>
         </div>
