@@ -676,7 +676,7 @@ export default function Dashboard() {
             )}
             {/* Where the Balance sits on the way from 0 to Max Balance, in two pieces by their dollars: Capital and the
                 highest Net Profit so far, the Capital piece never under 20% of the bar so it stays readable after big
-                profits. The white dot is the Balance now; left of it is coloured, right of it grey. Below Capital the
+                profits. The dot is the Balance now, all in its zone's colour, edge included; left of it is coloured, right of it grey. Below Capital the
                 coloured part is red; once in profit it is orange, the whole Capital piece included. */}
             {data.totalFunded > 0 && (() => {
               const capital = data.totalFunded, peak = data.peakPnl, total = capital + peak;
@@ -706,7 +706,7 @@ export default function Dashboard() {
                   </div>
                   <span
                     aria-hidden="true"
-                    className={`absolute top-1/2 w-3.5 h-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-card border-2 shadow-card ${isInProfit ? 'border-accent' : 'border-loss'} transition-[left] duration-500`}
+                    className={`absolute top-1/2 w-3.5 h-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full shadow-card ${isInProfit ? 'bg-accent' : 'bg-loss'} transition-[left] duration-500`}
                     style={{ left: `calc(${dotAt} * (100% - ${gap}px) + ${isInProfit ? gap : 0}px)` }}
                   />
                 </div>
@@ -791,8 +791,8 @@ export default function Dashboard() {
         <div className={cardClass("flex flex-col h-full")}>
           <CardTitle className="mb-4">Reward to Risk</CardTitle>
           <div className="flex-1 flex flex-col pt-2">
-            {/* The average SL and TP in R as big figures, the max small under each, and a thin bar of the two
-                averages' shares, so the gap between them is seen at a glance. */}
+            {/* The average SL and TP in R as big figures, the max small under each (their bar was taken out on
+                2026-12-18). */}
             <div className="flex justify-between">
               <div className="flex flex-col items-start">
                 <span className="text-label font-bold text-ink-faint uppercase tracking-widest">Avg SL</span>
@@ -805,12 +805,8 @@ export default function Dashboard() {
                 <span className="text-label font-bold text-ink-faint">Max <span className="text-accent">{data.maxTPRR > 0 ? formatNumber(data.maxTPRR) : '0.00'}</span></span>
               </div>
             </div>
-            <PieceBar heightClass="h-2 [--piece-min:0.5rem]" className="mt-3 mb-5" pieces={[
-              { key: 'sl', share: Math.abs(data.avgSLRR), color: 'bg-loss' },
-              { key: 'tp', share: data.avgTPRR, color: 'bg-accent' },
-            ]} />
             {/* The longest runs of losses and wins, the same bar as Performance's Streaks, under the R figures. */}
-            <div className="mb-4">
+            <div className="mt-5 mb-4">
               <StreakBar maxLoss={data.maxStreakL || 0} maxWin={data.maxStreakW || 0} />
             </div>
             {/* Under a line at the card's foot: clean trading days in a row (moved here from Drawdown on 2026-12-13), as
