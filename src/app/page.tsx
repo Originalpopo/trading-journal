@@ -368,10 +368,17 @@ export default function Dashboard() {
     timelineEvents.sort((a, b) => a.timeObj - b.timeObj);
 
     let runningBalance = 0;
+    // For the bar in the Balance card: the highest Net Profit from trading alone ever reached (Max Balance is
+    // Capital plus this).
+    let tradedPnl = 0, peakPnl = 0;
     timelineEvents.forEach(evt => {
-      runningBalance = evt.type === 'funding'
-        ? subMoney(addMoney(runningBalance, evt.data.deposit), evt.data.withdraw)
-        : addMoney(runningBalance, evt.data.profit);
+      if (evt.type === 'funding') {
+        runningBalance = subMoney(addMoney(runningBalance, evt.data.deposit), evt.data.withdraw);
+        return;
+      }
+      runningBalance = addMoney(runningBalance, evt.data.profit);
+      tradedPnl = addMoney(tradedPnl, evt.data.profit);
+      peakPnl = Math.max(peakPnl, tradedPnl);
     });
 
     const summary = summarizeTrades(timelineEvents.filter(evt => evt.type === 'trade').map(evt => evt.data));
@@ -380,6 +387,7 @@ export default function Dashboard() {
 
     return {
       totalFunded, totalDeposit, totalWithdraw, runningBalance,
+      peakPnl,
       net: summary.netProfit, winRate: summary.winRate,
       // Growth from trading alone (time-weighted): a deposit or withdrawal never moves it.
       accountGrowth: calcTimeWeightedReturn(timelineEvents.map(evt => (evt.type === 'trade'
@@ -666,6 +674,44 @@ export default function Dashboard() {
             {bahtRate && !isPrivacyMode && (
               <p className="text-label font-normal text-ink-faint" title={bahtRateNote}>{formatApproxBaht(data.runningBalance, bahtRate.rate)}</p>
             )}
+            {/* Where the Balance sits on the way from 0 to Max Balance, in two pieces by their dollars: Capital and the
+                highest Net Profit so far, the Capital piece never under 20% of the bar so it stays readable after big
+                profits. The white dot is the Balance now; left of it is coloured, right of it grey. Below Capital the
+                coloured part is red; once in profit it is orange, the whole Capital piece included. */}
+            {data.totalFunded > 0 && (() => {
+              const capital = data.totalFunded, peak = data.peakPnl, total = capital + peak;
+              const balance = Math.max(0, Math.min(total, data.runningBalance));
+              const isInProfit = balance > capital;
+              const capitalShare = peak > 0 ? Math.max(0.2, capital / total) : 1;
+              const capitalFill = Math.min(balance, capital) / capital;
+              const profitFill = peak > 0 ? Math.max(0, balance - capital) / peak : 0;
+              const gap = peak > 0 ? 4 : 0;
+              const dotAt = isInProfit ? capitalShare + profitFill * (1 - capitalShare) : capitalFill * capitalShare;
+              const piece = (share: number, fill: number, color: string) => (
+                <div className="h-full rounded-full bg-line overflow-hidden" style={{ flexGrow: share, flexBasis: 0 }}>
+                  <div className={`h-full ${color} transition-[width] duration-500`} style={{ width: `${fill * 100}%` }} />
+                </div>
+              );
+              return (
+                <div
+                  className="relative w-full mt-3"
+                  role="meter" aria-label="Balance on the way to Max Balance" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round((balance / total) * 100)}
+                  title={isPrivacyMode
+                    ? `${Math.round((data.runningBalance / total) * 100)}% of Max Balance`
+                    : `Capital $${formatNumber(capital)} + Max Net Profit $${formatNumber(peak)} = Max Balance $${formatNumber(addMoney(capital, peak))}`}
+                >
+                  <div className="w-full h-2 flex gap-1">
+                    {piece(capitalShare, capitalFill, isInProfit ? 'bg-accent' : 'bg-loss')}
+                    {peak > 0 && piece(1 - capitalShare, profitFill, 'bg-accent')}
+                  </div>
+                  <span
+                    aria-hidden="true"
+                    className={`absolute top-1/2 w-3.5 h-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-card border-2 shadow-card ${isInProfit ? 'border-accent' : 'border-loss'} transition-[left] duration-500`}
+                    style={{ left: `calc(${dotAt} * (100% - ${gap}px) + ${isInProfit ? gap : 0}px)` }}
+                  />
+                </div>
+              );
+            })()}
           </div>
         </div>
       </section>
